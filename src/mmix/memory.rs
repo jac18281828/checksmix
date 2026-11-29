@@ -4,6 +4,8 @@ use super::MMix;
 use std::cell::Cell;
 use std::collections::HashMap;
 
+use recent::{Recent, Slot};
+
 /// Bytes in one page of guest memory: 2^13, because the MMIX definition
 /// requires every page to be at least 2^13 bytes ("virtual address
 /// translation", section 45 of Knuth's MMIX definition). Every legal guest
@@ -14,19 +16,53 @@ const SLOTS: usize = 4;
 
 const _: () = assert!(PAGE_SIZE.is_power_of_two() && PAGE_SIZE >= 8192);
 
-#[derive(Clone, Copy)]
-struct Slot {
-    number: u64,
-    index: usize,
-}
+mod recent {
+    use super::SLOTS;
 
-impl Slot {
-    /// Matches no page: a page number leaves its top 13 bits unused, so it is
-    /// never `u64::MAX`.
-    const UNUSED: Slot = Slot {
-        number: u64::MAX,
-        index: 0,
-    };
+    /// A cached page: its number and its index into the page list.
+    #[derive(Clone, Copy)]
+    pub(super) struct Slot {
+        pub(super) number: u64,
+        pub(super) index: usize,
+    }
+
+    /// The most recently used pages, most recent first, at most `SLOTS` of
+    /// them.
+    #[derive(Clone, Copy)]
+    pub(super) struct Recent {
+        slots: [Slot; SLOTS],
+        len: usize,
+    }
+
+    impl Recent {
+        pub(super) const EMPTY: Recent = Recent {
+            slots: [Slot {
+                number: 0,
+                index: 0,
+            }; SLOTS],
+            len: 0,
+        };
+
+        /// The cached pages, most recent first.
+        pub(super) fn live(&self) -> &[Slot] {
+            &self.slots[..self.len]
+        }
+
+        /// Put `slot` first, dropping the least recently used page when the
+        /// list is full.
+        pub(super) fn push_front(&mut self, slot: Slot) {
+            self.slots.copy_within(0..SLOTS - 1, 1);
+            self.slots[0] = slot;
+            self.len = (self.len + 1).min(SLOTS);
+        }
+
+        /// Move the page at `position` in [`Recent::live`] to the front.
+        pub(super) fn promote(&mut self, position: usize) {
+            let hit = self.slots[position];
+            self.slots.copy_within(0..position, 1);
+            self.slots[0] = hit;
+        }
+    }
 }
 
 struct Page {
@@ -45,7 +81,7 @@ struct Page {
 pub(super) struct Memory {
     page_map: HashMap<u64, usize>,
     pages: Vec<Page>,
-    recent: Cell<[Slot; SLOTS]>,
+    recent: Cell<Recent>,
 }
 
 impl Memory {
@@ -53,27 +89,25 @@ impl Memory {
         Self {
             page_map: HashMap::new(),
             pages: Vec::new(),
-            recent: Cell::new([Slot::UNUSED; SLOTS]),
+            recent: Cell::new(Recent::EMPTY),
         }
     }
 
     fn cache(&self, number: u64, index: usize) {
         let mut recent = self.recent.get();
-        recent.copy_within(0..SLOTS - 1, 1);
-        recent[0] = Slot { number, index };
+        recent.push_front(Slot { number, index });
         self.recent.set(recent);
     }
 
     fn lookup(&self, number: u64) -> Option<usize> {
         let mut recent = self.recent.get();
-        if let Some(position) = recent.iter().position(|slot| slot.number == number) {
-            let hit = recent[position];
+        if let Some(position) = recent.live().iter().position(|slot| slot.number == number) {
+            let index = recent.live()[position].index;
             if position != 0 {
-                recent.copy_within(0..position, 1);
-                recent[0] = hit;
+                recent.promote(position);
                 self.recent.set(recent);
             }
-            return Some(hit.index);
+            return Some(index);
         }
         let index = *self.page_map.get(&number)?;
         self.cache(number, index);

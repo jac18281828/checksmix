@@ -1633,6 +1633,14 @@ fn an_unwritten_page_reads_zero_and_still_takes_a_write() {
 }
 
 #[test]
+fn page_zero_reads_zero_while_another_page_is_the_only_one_cached() {
+    let mut mmix = MMix::new();
+    mmix.write_octa(PAGE_SIZE as u64 + 8, 0x1111_2222_3333_4444);
+    assert_eq!(mmix.read_octa(8), 0);
+    assert_eq!(mmix.read_octa(PAGE_SIZE as u64 + 8), 0x1111_2222_3333_4444);
+}
+
+#[test]
 fn octas_either_side_of_a_page_boundary_are_independent() {
     let mut mmix = MMix::new();
     let boundary = 3 * PAGE_SIZE as u64;
