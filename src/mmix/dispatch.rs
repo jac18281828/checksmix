@@ -3,7 +3,6 @@
 
 use super::{MMix, SpecialReg};
 use crate::mmixal::Opcode;
-use tracing::{debug, instrument};
 
 mod control;
 mod floating_point;
@@ -42,13 +41,8 @@ impl MMix {
 
     /// Execute a single instruction at the current program counter.
     /// Returns true if execution should continue, false if halted.
-    #[instrument(skip(self), fields(pc = format!("0x{:X}", self.pc)))]
     pub fn execute_instruction(&mut self) -> bool {
         let (op_byte, x, y, z) = self.fetch_instruction();
-        debug!(
-            op = format!("0x{:02X}", op_byte),
-            x, y, z, "Executing instruction"
-        );
 
         let opcode = Opcode::try_from(op_byte).unwrap_or_else(|_| {
             panic!("Invalid opcode {:#04x} at PC {:#018x}", op_byte, self.pc);

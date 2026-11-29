@@ -1,28 +1,16 @@
 //! Sparse byte memory, the write journal, and multi-byte read/write helpers.
 
 use super::MMix;
-use tracing::{instrument, trace};
 
 impl MMix {
     /// Read a byte from memory at the given address.
     /// Uninitialized memory reads as zero.
-    #[instrument(skip(self), level = "trace")]
     pub fn read_byte(&self, addr: u64) -> u8 {
-        let value = *self.memory.get(&addr).unwrap_or(&0);
-        trace!(
-            addr = format!("0x{:X}", addr),
-            value, "Read byte from memory"
-        );
-        value
+        *self.memory.get(&addr).unwrap_or(&0)
     }
 
     /// Write a byte to memory at the given address.
-    #[instrument(skip(self), level = "trace")]
     pub fn write_byte(&mut self, addr: u64, value: u8) {
-        trace!(
-            addr = format!("0x{:X}", addr),
-            value, "Writing byte to memory"
-        );
         if value == 0 {
             self.memory.remove(&addr); // Don't store zeros (sparse memory)
         } else {
