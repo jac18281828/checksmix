@@ -1295,6 +1295,7 @@ fn test_sthti() {
     assert!(mmix.execute_instruction());
     assert_eq!(mmix.read_tetra(624), 0xFEDCBA98);
     assert_eq!(mmix.read_tetra(628), 0);
+    assert_eq!(mmix.get_pc(), 4);
 }
 
 #[test]
