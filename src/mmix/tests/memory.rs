@@ -1,7 +1,7 @@
 //! Paged memory, the journal, and the LOAD/STORE opcode family.
 
 use super::*;
-use crate::mmix::memory::PAGE;
+use crate::mmix::memory::PAGE_SIZE;
 
 #[test]
 fn test_memory_byte() {
@@ -1383,7 +1383,7 @@ fn test_presti() {
 #[test]
 fn occupied_yields_nonzero_bytes_ascending_after_a_zero_write() {
     let mut mmix = MMix::new();
-    let page = PAGE as u64;
+    let page = PAGE_SIZE as u64;
     mmix.write_byte(5 * page + 3, 5);
     mmix.write_byte(page + 1, 1);
     mmix.write_byte(3 * page, 3);
@@ -1566,7 +1566,7 @@ fn journal_enabled_flag_survives_reset_but_the_buffer_does_not() {
 fn octas_in_more_pages_than_cache_slots_read_back_their_own_values() {
     let mut mmix = MMix::new();
     let pages = 8_u64;
-    let addr = |page: u64| page * PAGE as u64 + 16;
+    let addr = |page: u64| page * PAGE_SIZE as u64 + 16;
     for page in 0..pages {
         mmix.write_octa(addr(page), 0x0101_0101_0101_0101 * (page + 1));
     }
@@ -1584,7 +1584,7 @@ fn octas_in_more_pages_than_cache_slots_read_back_their_own_values() {
 #[test]
 fn octas_in_as_many_pages_as_cache_slots_read_back_in_any_order() {
     let mut mmix = MMix::new();
-    let addr = |page: u64| page * PAGE as u64 + 8;
+    let addr = |page: u64| page * PAGE_SIZE as u64 + 8;
     for page in 0..4 {
         mmix.write_octa(addr(page), page + 1);
     }
@@ -1596,7 +1596,7 @@ fn octas_in_as_many_pages_as_cache_slots_read_back_in_any_order() {
 #[test]
 fn a_page_allocated_over_a_full_cache_does_not_shadow_the_evicted_page() {
     let mut mmix = MMix::new();
-    let addr = |page: u64| page * PAGE as u64 + 8;
+    let addr = |page: u64| page * PAGE_SIZE as u64 + 8;
     for page in 0..4 {
         mmix.write_octa(addr(page), page + 1);
     }
@@ -1613,7 +1613,7 @@ fn a_page_allocated_over_a_full_cache_does_not_shadow_the_evicted_page() {
 fn a_write_is_visible_to_the_next_read_of_a_cached_page() {
     let mut mmix = MMix::new();
     let first = 0x2000;
-    let second = first + 2 * PAGE as u64;
+    let second = first + 2 * PAGE_SIZE as u64;
     mmix.write_octa(first, 1);
     mmix.write_octa(second, 10);
     assert_eq!(mmix.read_octa(first), 1);
@@ -1627,15 +1627,15 @@ fn a_write_is_visible_to_the_next_read_of_a_cached_page() {
 #[test]
 fn an_unwritten_page_reads_zero_and_still_takes_a_write() {
     let mut mmix = MMix::new();
-    assert_eq!(mmix.read_octa(7 * PAGE as u64), 0);
-    mmix.write_octa(7 * PAGE as u64, 9);
-    assert_eq!(mmix.read_octa(7 * PAGE as u64), 9);
+    assert_eq!(mmix.read_octa(7 * PAGE_SIZE as u64), 0);
+    mmix.write_octa(7 * PAGE_SIZE as u64, 9);
+    assert_eq!(mmix.read_octa(7 * PAGE_SIZE as u64), 9);
 }
 
 #[test]
 fn octas_either_side_of_a_page_boundary_are_independent() {
     let mut mmix = MMix::new();
-    let boundary = 3 * PAGE as u64;
+    let boundary = 3 * PAGE_SIZE as u64;
     mmix.write_octa(boundary - 8, 0xAAAA_AAAA_AAAA_AAAA);
     mmix.write_octa(boundary, 0xBBBB_BBBB_BBBB_BBBB);
     assert_eq!(mmix.read_octa(boundary - 8), 0xAAAA_AAAA_AAAA_AAAA);
@@ -1648,7 +1648,7 @@ fn octas_either_side_of_a_page_boundary_are_independent() {
 #[test]
 fn a_byte_write_at_a_pages_last_byte_leaves_the_next_pages_first_byte() {
     let mut mmix = MMix::new();
-    let boundary = 5 * PAGE as u64;
+    let boundary = 5 * PAGE_SIZE as u64;
     mmix.write_byte(boundary - 1, 0x7F);
     assert_eq!(mmix.read_byte(boundary - 1), 0x7F);
     assert_eq!(mmix.read_byte(boundary), 0);

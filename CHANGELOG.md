@@ -1,6 +1,6 @@
 0.5.1 (unreleased)
 
-* Guest memory is held in 256-byte pages behind a four-slot cache, and per-instruction tracing is gone: `pi.mms` takes 10 ns an instruction, from 99 ns (median user time over 21 runs, release build). `RUST_LOG` no longer prints a line per instruction or per memory byte; step a program in `mmixdb` to watch it run. No public signature or observable behaviour changes
+* Guest memory is held in 8 KiB pages behind a four-slot cache, and per-instruction tracing is gone: `pi.mms` takes 8 ns an instruction, from 99 ns (median user time over 21 runs, release build). `RUST_LOG` no longer prints a line per instruction or per memory byte; step a program in `mmixdb` to watch it run. No public signature or observable behaviour changes
 
 * A `BSPEC n … ESPEC` block's data now reaches the object file as one `lop_spec` record of type `n`, written at the block's position in the loaded data; block data is now evaluated and diagnosed like other data, so `BYTE Undefined` inside a block is an error and a predefined symbol a block uses cannot be redefined later; `MmoDecoder` skips every `lop_spec` type but the `debug` string table's `#4442`, logging each skip at `debug`; and `BSPEC #4442` is now an error
 

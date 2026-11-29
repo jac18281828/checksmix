@@ -4,12 +4,15 @@ use super::MMix;
 use std::cell::Cell;
 use std::collections::HashMap;
 
-/// Bytes in one page of guest memory.
-pub(super) const PAGE: usize = 256;
+/// Bytes in one page of guest memory: 2^13, because the MMIX definition
+/// requires every page to be at least 2^13 bytes ("virtual address
+/// translation", section 45 of Knuth's MMIX definition). Every legal guest
+/// page therefore covers whole storage pages.
+pub(super) const PAGE_SIZE: usize = 8192;
 
 const SLOTS: usize = 4;
 
-const _: () = assert!(PAGE.is_power_of_two() && PAGE >= 8);
+const _: () = assert!(PAGE_SIZE.is_power_of_two() && PAGE_SIZE >= 8192);
 
 #[derive(Clone, Copy)]
 struct Slot {
@@ -18,8 +21,8 @@ struct Slot {
 }
 
 impl Slot {
-    /// Matches no page: a page number is an address divided by `PAGE`, at
-    /// most `u64::MAX / PAGE`.
+    /// Matches no page: a page number is an address divided by `PAGE_SIZE`, at
+    /// most `u64::MAX / PAGE_SIZE`.
     const UNUSED: Slot = Slot {
         number: u64::MAX,
         index: 0,
@@ -28,17 +31,17 @@ impl Slot {
 
 struct Page {
     number: u64,
-    bytes: [u8; PAGE],
+    bytes: [u8; PAGE_SIZE],
 }
 
 /// The bytes of all 2^64 guest addresses, allocated one page at a time.
 /// An address no write has reached reads as zero.
 ///
-/// A page is found by its number, `addr / PAGE`. The four most recently used
+/// A page is found by its number, `addr / PAGE_SIZE`. The four most recently used
 /// pages are remembered by index, so an access to one of them skips the page
 /// map. A page, once allocated, stays until the memory is dropped.
 pub(super) struct Memory {
-    index: HashMap<u64, usize>,
+    page_map: HashMap<u64, usize>,
     pages: Vec<Page>,
     recent: Cell<[Slot; SLOTS]>,
 }
@@ -46,20 +49,20 @@ pub(super) struct Memory {
 impl Memory {
     pub(super) fn new() -> Self {
         Self {
-            index: HashMap::new(),
+            page_map: HashMap::new(),
             pages: Vec::new(),
             recent: Cell::new([Slot::UNUSED; SLOTS]),
         }
     }
 
-    fn install(&self, number: u64, index: usize) {
+    fn cache(&self, number: u64, index: usize) {
         let mut recent = self.recent.get();
         recent.copy_within(0..SLOTS - 1, 1);
         recent[0] = Slot { number, index };
         self.recent.set(recent);
     }
 
-    fn find(&self, number: u64) -> Option<usize> {
+    fn lookup(&self, number: u64) -> Option<usize> {
         let mut recent = self.recent.get();
         if let Some(position) = recent.iter().position(|slot| slot.number == number) {
             let hit = recent[position];
@@ -70,43 +73,43 @@ impl Memory {
             }
             return Some(hit.index);
         }
-        let index = *self.index.get(&number)?;
-        self.install(number, index);
+        let index = *self.page_map.get(&number)?;
+        self.cache(number, index);
         Some(index)
     }
 
-    fn find_or_allocate(&mut self, number: u64) -> usize {
-        if let Some(index) = self.find(number) {
+    fn allocate(&mut self, number: u64) -> usize {
+        if let Some(index) = self.lookup(number) {
             return index;
         }
         let index = self.pages.len();
         self.pages.push(Page {
             number,
-            bytes: [0; PAGE],
+            bytes: [0; PAGE_SIZE],
         });
-        self.index.insert(number, index);
-        self.install(number, index);
+        self.page_map.insert(number, index);
+        self.cache(number, index);
         index
     }
 
     /// The `N` bytes at `addr`, a multiple of `N`, a power of two up to 8.
-    pub(super) fn read<const N: usize>(&self, addr: u64) -> [u8; N] {
+    pub(super) fn load<const N: usize>(&self, addr: u64) -> [u8; N] {
         let mut bytes = [0; N];
-        if let Some(index) = self.find(addr / PAGE as u64) {
-            let offset = addr as usize % PAGE;
+        if let Some(index) = self.lookup(addr / PAGE_SIZE as u64) {
+            let offset = addr as usize % PAGE_SIZE;
             bytes.copy_from_slice(&self.pages[index].bytes[offset..offset + N]);
         }
         bytes
     }
 
     /// Store `N` bytes at `addr`, a multiple of `N`, a power of two up to 8.
-    pub(super) fn write<const N: usize>(&mut self, addr: u64, bytes: [u8; N]) {
-        let number = addr / PAGE as u64;
-        if bytes == [0; N] && self.find(number).is_none() {
+    pub(super) fn store<const N: usize>(&mut self, addr: u64, bytes: [u8; N]) {
+        let number = addr / PAGE_SIZE as u64;
+        if bytes == [0; N] && self.lookup(number).is_none() {
             return;
         }
-        let index = self.find_or_allocate(number);
-        let offset = addr as usize % PAGE;
+        let index = self.allocate(number);
+        let offset = addr as usize % PAGE_SIZE;
         self.pages[index].bytes[offset..offset + N].copy_from_slice(&bytes);
     }
 
@@ -115,7 +118,7 @@ impl Memory {
         let mut pages: Vec<&Page> = self.pages.iter().collect();
         pages.sort_unstable_by_key(|page| page.number);
         pages.into_iter().flat_map(|page| {
-            let base = page.number * PAGE as u64;
+            let base = page.number * PAGE_SIZE as u64;
             page.bytes
                 .iter()
                 .enumerate()
@@ -137,13 +140,13 @@ impl MMix {
     /// Read a byte from memory at the given address.
     /// Uninitialized memory reads as zero.
     pub fn read_byte(&self, addr: u64) -> u8 {
-        let [byte] = self.memory.read(addr);
+        let [byte] = self.memory.load(addr);
         byte
     }
 
     /// Write a byte to memory at the given address.
     pub fn write_byte(&mut self, addr: u64, value: u8) {
-        self.memory.write(addr, [value]);
+        self.memory.store(addr, [value]);
         self.journal_write(addr, 1);
     }
 
@@ -205,28 +208,28 @@ impl MMix {
     /// multiple of 2: `M_2[A] = M_2[2*floor(A/2)]`.
     /// Example: a wyde at #103 reads bytes #102..#103.
     pub fn read_wyde(&self, addr: u64) -> u16 {
-        u16::from_be_bytes(self.memory.read(addr & !1))
+        u16::from_be_bytes(self.memory.load(addr & !1))
     }
 
     /// Write a wyde (2 bytes) to memory at the address rounded down to a
     /// multiple of 2: `M_2[A] = M_2[2*floor(A/2)]`.
     pub fn write_wyde(&mut self, addr: u64, value: u16) {
         let addr = addr & !1;
-        self.memory.write(addr, value.to_be_bytes());
+        self.memory.store(addr, value.to_be_bytes());
         self.journal_write(addr, 2);
     }
 
     /// Read a tetra (4 bytes) from memory at the address rounded down to a
     /// multiple of 4: `M_4[A] = M_4[4*floor(A/4)]`.
     pub fn read_tetra(&self, addr: u64) -> u32 {
-        u32::from_be_bytes(self.memory.read(addr & !3))
+        u32::from_be_bytes(self.memory.load(addr & !3))
     }
 
     /// Write a tetra (4 bytes) to memory at the address rounded down to a
     /// multiple of 4: `M_4[A] = M_4[4*floor(A/4)]`.
     pub fn write_tetra(&mut self, addr: u64, value: u32) {
         let addr = addr & !3;
-        self.memory.write(addr, value.to_be_bytes());
+        self.memory.store(addr, value.to_be_bytes());
         self.journal_write(addr, 4);
     }
 
@@ -234,14 +237,14 @@ impl MMix {
     /// multiple of 8: `M_8[A] = M_8[8*floor(A/8)]`.
     /// Example: any address in #100..#107 reads bytes #100..#107.
     pub fn read_octa(&self, addr: u64) -> u64 {
-        u64::from_be_bytes(self.memory.read(addr & !7))
+        u64::from_be_bytes(self.memory.load(addr & !7))
     }
 
     /// Write an octa (8 bytes) to memory at the address rounded down to a
     /// multiple of 8: `M_8[A] = M_8[8*floor(A/8)]`.
     pub fn write_octa(&mut self, addr: u64, value: u64) {
         let addr = addr & !7;
-        self.memory.write(addr, value.to_be_bytes());
+        self.memory.store(addr, value.to_be_bytes());
         self.journal_write(addr, 8);
     }
 
