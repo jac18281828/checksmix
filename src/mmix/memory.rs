@@ -21,8 +21,8 @@ struct Slot {
 }
 
 impl Slot {
-    /// Matches no page: a page number is an address divided by `PAGE_SIZE`, at
-    /// most `u64::MAX / PAGE_SIZE`.
+    /// Matches no page: a page number leaves its top 13 bits unused, so it is
+    /// never `u64::MAX`.
     const UNUSED: Slot = Slot {
         number: u64::MAX,
         index: 0,
@@ -34,12 +34,14 @@ struct Page {
     bytes: [u8; PAGE_SIZE],
 }
 
-/// The bytes of all 2^64 guest addresses, allocated one page at a time.
-/// An address no write has reached reads as zero.
+/// Guest memory: 2^64 bytes, all zero at the start and allocated one page at
+/// a time. An address's page number is `addr / PAGE_SIZE` and its offset in
+/// the page is `addr % PAGE_SIZE`. At 8 KiB a page there are 2^51 pages, so a
+/// page number leaves its top 13 bits unused.
 ///
-/// A page is found by its number, `addr / PAGE_SIZE`. The four most recently used
-/// pages are remembered by index, so an access to one of them skips the page
-/// map. A page, once allocated, stays until the memory is dropped.
+/// The four most recently used pages are remembered by index, so an access to
+/// one of them skips the page map. A page, once allocated, stays until the
+/// memory is dropped.
 pub(super) struct Memory {
     page_map: HashMap<u64, usize>,
     pages: Vec<Page>,
@@ -137,8 +139,8 @@ impl MMix {
         }
     }
 
-    /// Read a byte from memory at the given address.
-    /// Uninitialized memory reads as zero.
+    /// Read a byte from memory at the given address. All memory starts at
+    /// zero, but a guest program should not depend on it.
     pub fn read_byte(&self, addr: u64) -> u8 {
         let [byte] = self.memory.load(addr);
         byte

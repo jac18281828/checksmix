@@ -50,8 +50,8 @@ pub struct MMix {
     /// Indexed by SpecialReg enum values
     special_regs: [u64; 32],
 
-    /// Virtual memory: 2^64 bytes, allocated in pages as written. An address
-    /// never written reads as zero; [`MMix::occupied`] lists the nonzero bytes.
+    /// Virtual memory: 2^64 bytes, all zero at the start and allocated in
+    /// pages as written; [`MMix::occupied`] lists the nonzero bytes.
     memory: Memory,
 
     /// Program counter (location of next instruction)
