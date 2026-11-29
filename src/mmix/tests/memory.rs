@@ -1093,6 +1093,120 @@ fn byte_access_at_an_odd_address_still_reads_that_byte() {
 }
 
 #[test]
+fn ldht_reads_the_aligned_tetra_from_any_address_in_the_block() {
+    // LDHT $1,$2,$3: the tetra at 4*floor(A/4) lands in the high half.
+    let base = 400u64;
+    for offset in 0u64..4 {
+        let mut mmix = MMix::new();
+        mmix.write_tetra(base, 0x11223344);
+        mmix.set_register(2, base);
+        mmix.set_register(3, offset);
+        mmix.write_tetra(0, 0x92010203); // LDHT $1,$2,$3
+        assert!(mmix.execute_instruction());
+        assert_eq!(mmix.get_register(1), 0x1122334400000000, "offset {offset}");
+    }
+}
+
+#[test]
+fn stht_at_a_misaligned_address_lands_at_the_aligned_base() {
+    let mut mmix = MMix::new();
+    let base = 400u64;
+    mmix.set_register(1, 0xAABBCCDD00112233);
+    mmix.set_register(2, base);
+    mmix.set_register(3, 3);
+    mmix.write_tetra(0, 0xB2010203); // STHT $1,$2,$3
+    assert!(mmix.execute_instruction());
+    assert_eq!(mmix.read_tetra(base), 0xAABBCCDD);
+}
+
+#[test]
+fn ldsf_reads_the_aligned_tetra_from_any_address_in_the_block() {
+    // LDSF $1,$2,$3: the short float at 4*floor(A/4) widens to a double.
+    let base = 400u64;
+    for offset in 0u64..4 {
+        let mut mmix = MMix::new();
+        mmix.write_tetra(base, (-2.5f32).to_bits());
+        mmix.set_register(2, base);
+        mmix.set_register(3, offset);
+        mmix.write_tetra(0, 0x90010203); // LDSF $1,$2,$3
+        assert!(mmix.execute_instruction());
+        assert_eq!(mmix.get_register(1), (-2.5f64).to_bits(), "offset {offset}");
+    }
+}
+
+#[test]
+fn stsf_at_a_misaligned_address_lands_at_the_aligned_base() {
+    let mut mmix = MMix::new();
+    let base = 400u64;
+    mmix.set_register(1, 2.5f64.to_bits());
+    mmix.set_register(2, base);
+    mmix.set_register(3, 2);
+    mmix.write_tetra(0, 0xB0010203); // STSF $1,$2,$3
+    assert!(mmix.execute_instruction());
+    assert_eq!(mmix.read_tetra(base), 2.5f32.to_bits());
+}
+
+#[test]
+fn ldunc_reads_the_aligned_octa_from_any_address_in_the_block() {
+    let base = 800u64;
+    let value = 0x1122334455667788u64;
+    for offset in 0u64..8 {
+        let mut mmix = MMix::new();
+        mmix.write_octa(base, value);
+        mmix.set_register(2, base);
+        mmix.set_register(3, offset);
+        mmix.write_tetra(0, 0x96010203); // LDUNC $1,$2,$3
+        assert!(mmix.execute_instruction());
+        assert_eq!(mmix.get_register(1), value, "offset {offset}");
+    }
+}
+
+#[test]
+fn stunc_at_a_misaligned_address_lands_at_the_aligned_base() {
+    let mut mmix = MMix::new();
+    let base = 800u64;
+    let value = 0x99AABBCCDDEEFF00u64;
+    mmix.set_register(1, value);
+    mmix.set_register(2, base);
+    mmix.set_register(3, 5);
+    mmix.write_tetra(0, 0xB6010203); // STUNC $1,$2,$3
+    assert!(mmix.execute_instruction());
+    assert_eq!(mmix.read_octa(base), value);
+}
+
+#[test]
+fn stco_at_a_misaligned_address_lands_at_the_aligned_base() {
+    let mut mmix = MMix::new();
+    let base = 800u64;
+    mmix.set_register(2, base);
+    mmix.set_register(3, 6);
+    mmix.write_tetra(0, 0xB42A0203); // STCO 42,$2,$3
+    assert!(mmix.execute_instruction());
+    assert_eq!(mmix.read_octa(base), 42);
+}
+
+#[test]
+fn cswap_compares_and_swaps_the_aligned_octa_from_any_address_in_the_block() {
+    // CSWAP $1,$2,$3 compares M8[A] with rP and, on a match, stores $1
+    // there; both the read and the write use 8*floor(A/8).
+    let base = 800u64;
+    let old_value = 0x123456789ABCDEF0u64;
+    let new_value = 0xFEDCBA9876543210u64;
+    for offset in 0u64..8 {
+        let mut mmix = MMix::new();
+        mmix.write_octa(base, old_value);
+        mmix.set_special(SpecialReg::RP, old_value);
+        mmix.set_register(1, new_value);
+        mmix.set_register(2, base);
+        mmix.set_register(3, offset);
+        mmix.write_tetra(0, 0x94010203); // CSWAP $1,$2,$3
+        assert!(mmix.execute_instruction());
+        assert_eq!(mmix.get_register(1), 1, "offset {offset}");
+        assert_eq!(mmix.read_octa(base), new_value, "offset {offset}");
+    }
+}
+
+#[test]
 fn test_ldunc() {
     let mut mmix = MMix::new();
     // LDUNC $1, $2, $3 - Load uncached
