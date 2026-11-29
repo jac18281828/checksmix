@@ -1304,9 +1304,10 @@ fn test_sthti() {
     // STHTI $1, $2, 24 - Store high tetra immediate
     mmix.set_register(1, 0xFEDCBA9876543210u64);
     mmix.set_register(2, 600);
-    mmix.write_tetra(0, 0xB7010218); // STHTI $1,$2,24
+    mmix.write_tetra(0, 0xB3010218); // STHTI $1,$2,24
     assert!(mmix.execute_instruction());
     assert_eq!(mmix.read_tetra(624), 0xFEDCBA98);
+    assert_eq!(mmix.read_tetra(628), 0);
 }
 
 #[test]
