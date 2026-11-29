@@ -9,7 +9,7 @@ use super::instructions::MMixInstruction;
 use super::tree::Children;
 use crate::encode::encode_instruction_bytes;
 use crate::mmo::{LOP_SPEC_DEBUG_STRING, SpecialBlock};
-use tracing::{debug, instrument};
+use tracing::debug;
 
 /// Whether binding a statement's label first rejects a location counter
 /// past the end of the address space. `Skipped` has three reasons: an arm
@@ -57,7 +57,6 @@ impl MMixAssembler {
         self.warnings.clear();
     }
 
-    #[instrument(skip(self))]
     pub fn parse(&mut self) -> Result<(), String> {
         self.reset_parse_state();
         if let Some((file, line, col)) = &self.debug_directive_overflow {
@@ -90,7 +89,6 @@ impl MMixAssembler {
     /// `current_addr`, `current_prefix`, and the symbol tables across files so
     /// the result matches assembling the concatenation of the inputs. The
     /// PREFIX state starts clear in each pass.
-    #[instrument(skip(self))]
     fn parse_two_pass(&mut self) -> Result<(), String> {
         use pest::Parser;
 
@@ -278,7 +276,6 @@ impl MMixAssembler {
     /// Redefinition errors are reported here; the second pass overwrites
     /// silently because every label collected here will be re-encountered
     /// at the same address.
-    #[instrument(skip(self, pair), fields(current_addr = format!("0x{:X}", self.current_addr)))]
     fn first_pass_statement(&mut self, pair: pest::iterators::Pair<Rule>) -> Result<(), String> {
         let mut pending_label: Option<(String, usize, usize)> = None;
         let mut pending_local: Option<(u8, usize, usize)> = None;
@@ -676,7 +673,6 @@ impl MMixAssembler {
     /// Labels and IS-bound symbols are re-inserted (overwriting the pass-1
     /// values with the same value) without redefinition checking, since
     /// PREFIX state is replayed identically and produces the same names.
-    #[instrument(skip(self, pair), fields(current_addr = format!("0x{:X}", self.current_addr)))]
     pub(super) fn second_pass_statement(
         &mut self,
         pair: pest::iterators::Pair<Rule>,

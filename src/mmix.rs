@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use tracing::{debug, instrument};
+use tracing::debug;
 
 #[macro_use]
 mod macros;
@@ -342,7 +342,6 @@ impl MMix {
 
     /// Execute instructions starting from the current PC until a halt condition.
     /// Returns the number of instructions executed.
-    #[instrument(skip(self))]
     pub fn run(&mut self) -> usize {
         self.run_bounded(usize::MAX).0
     }
@@ -350,7 +349,6 @@ impl MMix {
     /// Execute instructions starting from the current PC until the machine
     /// halts or `budget` instructions have run, whichever comes first.
     /// Returns the instruction count and which condition stopped it.
-    #[instrument(skip(self))]
     pub fn run_bounded(&mut self, budget: usize) -> (usize, Stop) {
         debug!("Starting MMIX execution");
         let mut count = 0;

@@ -52,6 +52,13 @@ impl Memory {
         }
     }
 
+    fn install(&self, number: u64, index: usize) {
+        let mut recent = self.recent.get();
+        recent.copy_within(0..SLOTS - 1, 1);
+        recent[0] = Slot { number, index };
+        self.recent.set(recent);
+    }
+
     fn find(&self, number: u64) -> Option<usize> {
         let mut recent = self.recent.get();
         if let Some(position) = recent.iter().position(|slot| slot.number == number) {
@@ -64,9 +71,7 @@ impl Memory {
             return Some(hit.index);
         }
         let index = *self.index.get(&number)?;
-        recent.copy_within(0..SLOTS - 1, 1);
-        recent[0] = Slot { number, index };
-        self.recent.set(recent);
+        self.install(number, index);
         Some(index)
     }
 
@@ -80,10 +85,7 @@ impl Memory {
             bytes: [0; PAGE],
         });
         self.index.insert(number, index);
-        let mut recent = self.recent.get();
-        recent.copy_within(0..SLOTS - 1, 1);
-        recent[0] = Slot { number, index };
-        self.recent.set(recent);
+        self.install(number, index);
         index
     }
 
@@ -158,10 +160,9 @@ impl MMix {
     /// load's per-byte loops call this in place of `write_byte` so that a
     /// zero byte the loaded program actually placed stays visible to
     /// [`MMix::loaded_extent`] though [`MMix::occupied`] omits it. Not for
-    /// general writes: a running program's own
-    /// stores (register-stack spills, `STO`, ...) must go through plain
-    /// `write_byte`, or `loaded_extent` would degrade into the write
-    /// journal's noise.
+    /// general writes: a running program's own stores (register-stack
+    /// spills, `STO`, ...) must go through plain `write_byte`, or
+    /// `loaded_extent` would degrade into the write journal's noise.
     pub(crate) fn write_loaded_byte(&mut self, addr: u64, value: u8) {
         let combined = self.read_byte(addr) ^ value;
         self.write_byte(addr, combined);
@@ -174,9 +175,10 @@ impl MMix {
     /// nonzero).
     ///
     /// Unlike [`MMix::occupied`], this includes a byte that the loaded
-    /// program set to zero — a zero byte is never listed, so `occupied`
-    /// can't tell "loaded and zero" from "never written." This can, so it is what a caller wants for the
-    /// real loaded extent instead of a set with silent holes.
+    /// program set to zero. A zero byte is never listed by `occupied`, so it
+    /// can't tell "loaded and zero" from "never written." This can, so it is
+    /// what a caller wants for the real loaded extent instead of a set with
+    /// silent holes.
     pub fn loaded_extent(&self) -> impl Iterator<Item = (u64, u8)> + '_ {
         self.loaded.iter().map(|&addr| (addr, self.read_byte(addr)))
     }

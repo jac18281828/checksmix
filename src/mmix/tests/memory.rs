@@ -1594,6 +1594,22 @@ fn octas_in_as_many_pages_as_cache_slots_read_back_in_any_order() {
 }
 
 #[test]
+fn a_page_allocated_over_a_full_cache_does_not_shadow_the_evicted_page() {
+    let mut mmix = MMix::new();
+    let addr = |page: u64| page * PAGE as u64 + 8;
+    for page in 0..4 {
+        mmix.write_octa(addr(page), page + 1);
+    }
+    for page in 0..4 {
+        assert_eq!(mmix.read_octa(addr(page)), page + 1, "page {page}");
+    }
+    mmix.write_octa(addr(4), 5);
+    for page in 0..5 {
+        assert_eq!(mmix.read_octa(addr(page)), page + 1, "page {page}");
+    }
+}
+
+#[test]
 fn a_write_is_visible_to_the_next_read_of_a_cached_page() {
     let mut mmix = MMix::new();
     let first = 0x2000;
