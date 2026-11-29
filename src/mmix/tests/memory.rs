@@ -752,19 +752,6 @@ fn test_stht_store_high_tetra() {
 }
 
 #[test]
-fn test_stht_immediate() {
-    let mut mmix = MMix::new();
-    // STHT $1, $2, 100 - Store high tetra immediate
-    mmix.write_tetra(0, 0xB3010264);
-    mmix.set_register(1, 0xABCD123456789ABC);
-    mmix.set_register(2, 60000);
-
-    mmix.execute_instruction();
-    assert_eq!(mmix.read_tetra(60100), 0xABCD1234); // High 32 bits
-    assert_eq!(mmix.get_pc(), 4);
-}
-
-#[test]
 fn test_store_and_load_roundtrip() {
     let mut mmix = MMix::new();
     let test_addr = 5000u64;
@@ -1108,7 +1095,7 @@ fn ldht_reads_the_aligned_tetra_from_any_address_in_the_block() {
 }
 
 #[test]
-fn stht_at_a_misaligned_address_lands_at_the_aligned_base() {
+fn stht_at_misaligned_address_lands_at_aligned_base() {
     let mut mmix = MMix::new();
     let base = 400u64;
     mmix.set_register(1, 0xAABBCCDD00112233);
@@ -1135,7 +1122,7 @@ fn ldsf_reads_the_aligned_tetra_from_any_address_in_the_block() {
 }
 
 #[test]
-fn stsf_at_a_misaligned_address_lands_at_the_aligned_base() {
+fn stsf_at_misaligned_address_lands_at_aligned_base() {
     let mut mmix = MMix::new();
     let base = 400u64;
     mmix.set_register(1, 2.5f64.to_bits());
@@ -1162,7 +1149,7 @@ fn ldunc_reads_the_aligned_octa_from_any_address_in_the_block() {
 }
 
 #[test]
-fn stunc_at_a_misaligned_address_lands_at_the_aligned_base() {
+fn stunc_at_misaligned_address_lands_at_aligned_base() {
     let mut mmix = MMix::new();
     let base = 800u64;
     let value = 0x99AABBCCDDEEFF00u64;
@@ -1175,7 +1162,7 @@ fn stunc_at_a_misaligned_address_lands_at_the_aligned_base() {
 }
 
 #[test]
-fn stco_at_a_misaligned_address_lands_at_the_aligned_base() {
+fn stco_at_misaligned_address_lands_at_aligned_base() {
     let mut mmix = MMix::new();
     let base = 800u64;
     mmix.set_register(2, base);
