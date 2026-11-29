@@ -1,6 +1,7 @@
-//! Sparse memory, the journal, and the LOAD/STORE opcode family.
+//! Paged memory, the journal, and the LOAD/STORE opcode family.
 
 use super::*;
+use crate::mmix::memory::PAGE;
 
 #[test]
 fn test_memory_byte() {
@@ -50,7 +51,8 @@ fn test_sparse_memory() {
     let mut mmix = MMix::new();
     mmix.write_byte(0x1000, 0x42);
     mmix.write_byte(0x1000, 0); // Writing zero should remove it
-    assert_eq!(mmix.memory.len(), 0);
+    assert_eq!(mmix.occupied().count(), 0);
+    assert_eq!(mmix.read_byte(0x1000), 0);
 }
 
 // Load instruction tests
@@ -1380,24 +1382,28 @@ fn test_presti() {
 
 #[test]
 fn occupied_yields_nonzero_bytes_ascending_after_a_zero_write() {
-    // Six surviving addresses written out of ascending order: with only two
-    // survivors, HashMap iteration lands in ascending order by chance often
-    // enough that deleting the sort in `occupied` doesn't reliably fail this
-    // test. Six addresses drops that accidental-pass rate to roughly 1/720.
     let mut mmix = MMix::new();
-    mmix.write_byte(500, 5);
-    mmix.write_byte(100, 1);
-    mmix.write_byte(700, 7);
-    mmix.write_byte(300, 3);
-    mmix.write_byte(900, 9);
-    mmix.write_byte(400, 4);
-    mmix.write_byte(200, 6);
-    mmix.write_byte(200, 0); // zero-write: removed, must not appear
+    let page = PAGE as u64;
+    mmix.write_byte(5 * page + 3, 5);
+    mmix.write_byte(page + 1, 1);
+    mmix.write_byte(3 * page, 3);
+    mmix.write_byte(2 * page + 7, 2);
+    mmix.write_byte(page + 9, 4);
+    mmix.write_byte(4 * page + 2, 6);
+    mmix.write_byte(2 * page, 8);
+    mmix.write_byte(2 * page, 0);
 
     let items: Vec<(u64, u8)> = mmix.occupied().collect();
     assert_eq!(
         items,
-        vec![(100, 1), (300, 3), (400, 4), (500, 5), (700, 7), (900, 9)]
+        vec![
+            (page + 1, 1),
+            (page + 9, 4),
+            (2 * page + 7, 2),
+            (3 * page, 3),
+            (4 * page + 2, 6),
+            (5 * page + 3, 5),
+        ]
     );
 }
 
@@ -1554,4 +1560,144 @@ fn journal_enabled_flag_survives_reset_but_the_buffer_does_not() {
     // The flag itself survived the reset.
     mmix.write_byte(60, 8);
     assert_eq!(mmix.take_journal(), vec![60]);
+}
+
+#[test]
+fn octas_in_more_pages_than_cache_slots_read_back_their_own_values() {
+    let mut mmix = MMix::new();
+    let pages = 8_u64;
+    let addr = |page: u64| page * PAGE as u64 + 16;
+    for page in 0..pages {
+        mmix.write_octa(addr(page), 0x0101_0101_0101_0101 * (page + 1));
+    }
+    for _ in 0..2 {
+        for page in 0..pages {
+            assert_eq!(
+                mmix.read_octa(addr(page)),
+                0x0101_0101_0101_0101 * (page + 1),
+                "page {page}"
+            );
+        }
+    }
+}
+
+#[test]
+fn octas_in_as_many_pages_as_cache_slots_read_back_in_any_order() {
+    let mut mmix = MMix::new();
+    let addr = |page: u64| page * PAGE as u64 + 8;
+    for page in 0..4 {
+        mmix.write_octa(addr(page), page + 1);
+    }
+    for page in [0, 3, 1, 1, 2, 0, 2, 3, 3, 1, 0, 2] {
+        assert_eq!(mmix.read_octa(addr(page)), page + 1, "page {page}");
+    }
+}
+
+#[test]
+fn a_write_is_visible_to_the_next_read_of_a_cached_page() {
+    let mut mmix = MMix::new();
+    let first = 0x2000;
+    let second = first + 2 * PAGE as u64;
+    mmix.write_octa(first, 1);
+    mmix.write_octa(second, 10);
+    assert_eq!(mmix.read_octa(first), 1);
+    assert_eq!(mmix.read_octa(second), 10);
+    mmix.write_octa(first, 2);
+    assert_eq!(mmix.read_octa(first), 2);
+    assert_eq!(mmix.read_octa(second), 10);
+    assert_eq!(mmix.read_octa(first + 8), 0);
+}
+
+#[test]
+fn an_unwritten_page_reads_zero_and_still_takes_a_write() {
+    let mut mmix = MMix::new();
+    assert_eq!(mmix.read_octa(7 * PAGE as u64), 0);
+    mmix.write_octa(7 * PAGE as u64, 9);
+    assert_eq!(mmix.read_octa(7 * PAGE as u64), 9);
+}
+
+#[test]
+fn octas_either_side_of_a_page_boundary_are_independent() {
+    let mut mmix = MMix::new();
+    let boundary = 3 * PAGE as u64;
+    mmix.write_octa(boundary - 8, 0xAAAA_AAAA_AAAA_AAAA);
+    mmix.write_octa(boundary, 0xBBBB_BBBB_BBBB_BBBB);
+    assert_eq!(mmix.read_octa(boundary - 8), 0xAAAA_AAAA_AAAA_AAAA);
+    assert_eq!(mmix.read_octa(boundary), 0xBBBB_BBBB_BBBB_BBBB);
+
+    mmix.write_octa(boundary - 8, 0xCCCC_CCCC_CCCC_CCCC);
+    assert_eq!(mmix.read_octa(boundary), 0xBBBB_BBBB_BBBB_BBBB);
+}
+
+#[test]
+fn a_byte_write_at_a_pages_last_byte_leaves_the_next_pages_first_byte() {
+    let mut mmix = MMix::new();
+    let boundary = 5 * PAGE as u64;
+    mmix.write_byte(boundary - 1, 0x7F);
+    assert_eq!(mmix.read_byte(boundary - 1), 0x7F);
+    assert_eq!(mmix.read_byte(boundary), 0);
+    assert_eq!(
+        mmix.occupied().collect::<Vec<_>>(),
+        vec![(boundary - 1, 0x7F)]
+    );
+}
+
+#[test]
+fn an_octa_at_the_top_of_memory_reads_back_and_is_listed_at_its_addresses() {
+    let mut mmix = MMix::new();
+    let top = 0xFFFF_FFFF_FFFF_FFF8_u64;
+    mmix.write_octa(top, 0x0102_0304_0506_0708);
+    assert_eq!(mmix.read_octa(top), 0x0102_0304_0506_0708);
+    let expected: Vec<(u64, u8)> = (0..8).map(|i| (top + i, i as u8 + 1)).collect();
+    assert_eq!(mmix.occupied().collect::<Vec<_>>(), expected);
+}
+
+#[test]
+fn a_nonzero_byte_overwritten_with_zero_leaves_nothing_used() {
+    let mut mmix = MMix::new();
+    mmix.write_byte(0x3000, 0x55);
+    mmix.write_byte(0x3000, 0);
+    assert_eq!(mmix.occupied().count(), 0);
+    assert!(mmix.to_string().contains("Memory: 0 bytes used"));
+}
+
+#[test]
+fn the_state_display_counts_nonzero_bytes() {
+    let mut mmix = MMix::new();
+    mmix.write_octa(0x3000, 0x0100_0000_0000_0001);
+    assert!(mmix.to_string().contains("Memory: 2 bytes used"));
+}
+
+#[test]
+fn multi_byte_writes_journal_every_byte_address_including_zero_bytes() {
+    let mut mmix = MMix::new();
+    mmix.set_journal(true);
+
+    mmix.write_wyde(0x100, 0x0100);
+    assert_eq!(mmix.take_journal(), vec![0x100, 0x101]);
+
+    mmix.write_tetra(0x200, 0x0100_0000);
+    assert_eq!(mmix.take_journal(), vec![0x200, 0x201, 0x202, 0x203]);
+
+    mmix.write_octa(0x300, 0x0100_0000_0000_0000);
+    assert_eq!(mmix.take_journal(), (0x300..0x308).collect::<Vec<u64>>());
+}
+
+#[test]
+fn multi_byte_writes_journal_nothing_while_the_journal_is_off() {
+    let mut mmix = MMix::new();
+    mmix.write_wyde(0x100, 1);
+    mmix.write_tetra(0x200, 1);
+    mmix.write_octa(0x300, 1);
+    assert!(mmix.take_journal().is_empty());
+}
+
+#[test]
+fn reset_forgets_every_page() {
+    let mut mmix = MMix::new();
+    mmix.write_octa(0x4000, 7);
+    assert_eq!(mmix.read_octa(0x4000), 7);
+    mmix.reset();
+    assert_eq!(mmix.read_octa(0x4000), 0);
+    assert_eq!(mmix.occupied().count(), 0);
 }

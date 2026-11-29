@@ -45,7 +45,7 @@ checksmix build examples/prime.mms -o prime.mmo
 checksmix prime.mmo
 ```
 
-Set `RUST_LOG=checksmix=debug` to trace instruction decoding and TRAP handling.
+Set `RUST_LOG=checksmix=debug` to trace TRAP handling.
 
 ## Examples
 

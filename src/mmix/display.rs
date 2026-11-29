@@ -90,7 +90,7 @@ impl MMix {
         writeln!(f)?;
 
         // Display memory usage
-        writeln!(f, "Memory: {} bytes used", self.memory.len())?;
+        writeln!(f, "Memory: {} bytes used", self.occupied().count())?;
 
         Ok(())
     }

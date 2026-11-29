@@ -1,33 +1,154 @@
-//! Sparse byte memory, the write journal, and multi-byte read/write helpers.
+//! Paged guest memory, the write journal, and multi-byte read/write helpers.
 
 use super::MMix;
+use std::cell::Cell;
+use std::collections::HashMap;
+
+/// Bytes in one page of guest memory.
+pub(super) const PAGE: usize = 256;
+
+const SLOTS: usize = 4;
+
+const _: () = assert!(PAGE.is_power_of_two() && PAGE >= 8);
+
+#[derive(Clone, Copy)]
+struct Slot {
+    number: u64,
+    index: usize,
+}
+
+impl Slot {
+    /// Matches no page: a page number is an address divided by `PAGE`, at
+    /// most `u64::MAX / PAGE`.
+    const UNUSED: Slot = Slot {
+        number: u64::MAX,
+        index: 0,
+    };
+}
+
+struct Page {
+    number: u64,
+    bytes: [u8; PAGE],
+}
+
+/// The bytes of all 2^64 guest addresses, allocated one page at a time.
+/// An address no write has reached reads as zero.
+///
+/// A page is found by its number, `addr / PAGE`. The four most recently used
+/// pages are remembered by index, so an access to one of them skips the page
+/// map. A page, once allocated, stays until the memory is dropped.
+pub(super) struct Memory {
+    index: HashMap<u64, usize>,
+    pages: Vec<Page>,
+    recent: Cell<[Slot; SLOTS]>,
+}
+
+impl Memory {
+    pub(super) fn new() -> Self {
+        Self {
+            index: HashMap::new(),
+            pages: Vec::new(),
+            recent: Cell::new([Slot::UNUSED; SLOTS]),
+        }
+    }
+
+    fn find(&self, number: u64) -> Option<usize> {
+        let mut recent = self.recent.get();
+        if let Some(position) = recent.iter().position(|slot| slot.number == number) {
+            let hit = recent[position];
+            if position != 0 {
+                recent.copy_within(0..position, 1);
+                recent[0] = hit;
+                self.recent.set(recent);
+            }
+            return Some(hit.index);
+        }
+        let index = *self.index.get(&number)?;
+        recent.copy_within(0..SLOTS - 1, 1);
+        recent[0] = Slot { number, index };
+        self.recent.set(recent);
+        Some(index)
+    }
+
+    fn find_or_allocate(&mut self, number: u64) -> usize {
+        if let Some(index) = self.find(number) {
+            return index;
+        }
+        let index = self.pages.len();
+        self.pages.push(Page {
+            number,
+            bytes: [0; PAGE],
+        });
+        self.index.insert(number, index);
+        let mut recent = self.recent.get();
+        recent.copy_within(0..SLOTS - 1, 1);
+        recent[0] = Slot { number, index };
+        self.recent.set(recent);
+        index
+    }
+
+    /// The `N` bytes at `addr`, a multiple of `N`, a power of two up to 8.
+    pub(super) fn read<const N: usize>(&self, addr: u64) -> [u8; N] {
+        let mut bytes = [0; N];
+        if let Some(index) = self.find(addr / PAGE as u64) {
+            let offset = addr as usize % PAGE;
+            bytes.copy_from_slice(&self.pages[index].bytes[offset..offset + N]);
+        }
+        bytes
+    }
+
+    /// Store `N` bytes at `addr`, a multiple of `N`, a power of two up to 8.
+    pub(super) fn write<const N: usize>(&mut self, addr: u64, bytes: [u8; N]) {
+        let number = addr / PAGE as u64;
+        if bytes == [0; N] && self.find(number).is_none() {
+            return;
+        }
+        let index = self.find_or_allocate(number);
+        let offset = addr as usize % PAGE;
+        self.pages[index].bytes[offset..offset + N].copy_from_slice(&bytes);
+    }
+
+    /// Every nonzero byte with its address, in ascending address order.
+    pub(super) fn occupied(&self) -> impl Iterator<Item = (u64, u8)> {
+        let mut pages: Vec<&Page> = self.pages.iter().collect();
+        pages.sort_unstable_by_key(|page| page.number);
+        pages.into_iter().flat_map(|page| {
+            let base = page.number * PAGE as u64;
+            page.bytes
+                .iter()
+                .enumerate()
+                .filter(|&(_, &byte)| byte != 0)
+                .map(move |(offset, &byte)| (base + offset as u64, byte))
+        })
+    }
+}
 
 impl MMix {
+    fn journal_write(&mut self, addr: u64, len: u64) {
+        if self.journal_enabled {
+            for offset in 0..len {
+                self.journal.insert(addr.wrapping_add(offset));
+            }
+        }
+    }
+
     /// Read a byte from memory at the given address.
     /// Uninitialized memory reads as zero.
     pub fn read_byte(&self, addr: u64) -> u8 {
-        *self.memory.get(&addr).unwrap_or(&0)
+        let [byte] = self.memory.read(addr);
+        byte
     }
 
     /// Write a byte to memory at the given address.
     pub fn write_byte(&mut self, addr: u64, value: u8) {
-        if value == 0 {
-            self.memory.remove(&addr); // Don't store zeros (sparse memory)
-        } else {
-            self.memory.insert(addr, value);
-        }
-        if self.journal_enabled {
-            self.journal.insert(addr);
-        }
+        self.memory.write(addr, [value]);
+        self.journal_write(addr, 1);
     }
 
     /// Every address with a nonzero byte, in ascending address order — the
-    /// sparse memory's contents for a caller that wants to display or diff
-    /// them, since the underlying map's iteration order is unspecified.
+    /// memory's contents for a caller that wants to display or diff them.
     pub fn occupied(&self) -> impl Iterator<Item = (u64, u8)> {
-        let mut addrs: Vec<u64> = self.memory.keys().copied().collect();
-        addrs.sort_unstable();
-        addrs.into_iter().map(|addr| (addr, self.memory[&addr]))
+        self.memory.occupied()
     }
 
     /// Combine a loaded byte with whatever already sits at `addr` by XOR --
@@ -36,8 +157,8 @@ impl MMix {
     /// into `loaded` regardless of the result. `write_image`'s and a `.mmo`
     /// load's per-byte loops call this in place of `write_byte` so that a
     /// zero byte the loaded program actually placed stays visible to
-    /// [`MMix::loaded_extent`] even after the sparse-memory write drops it
-    /// from `self.memory`. Not for general writes: a running program's own
+    /// [`MMix::loaded_extent`] though [`MMix::occupied`] omits it. Not for
+    /// general writes: a running program's own
     /// stores (register-stack spills, `STO`, ...) must go through plain
     /// `write_byte`, or `loaded_extent` would degrade into the write
     /// journal's noise.
@@ -53,17 +174,16 @@ impl MMix {
     /// nonzero).
     ///
     /// Unlike [`MMix::occupied`], this includes a byte that the loaded
-    /// program set to zero — sparse memory drops a zero-write from
-    /// `self.memory`, so `occupied` can't tell "loaded and zero" from
-    /// "never written." This can, so it is what a caller wants for the
+    /// program set to zero — a zero byte is never listed, so `occupied`
+    /// can't tell "loaded and zero" from "never written." This can, so it is what a caller wants for the
     /// real loaded extent instead of a set with silent holes.
     pub fn loaded_extent(&self) -> impl Iterator<Item = (u64, u8)> + '_ {
         self.loaded.iter().map(|&addr| (addr, self.read_byte(addr)))
     }
 
     /// Enable or disable the write journal. While enabled, every
-    /// [`MMix::write_byte`] call records its address (including a
-    /// zero-write, which removes the address from [`MMix::occupied`] — that
+    /// write accessor records each byte address it writes (including a
+    /// zero byte, which removes the address from [`MMix::occupied`] — that
     /// removal is itself a state change worth journaling). Survives
     /// [`MMix::reset`]; the accumulated addresses do not.
     pub fn set_journal(&mut self, on: bool) {
@@ -83,69 +203,44 @@ impl MMix {
     /// multiple of 2: `M_2[A] = M_2[2*floor(A/2)]`.
     /// Example: a wyde at #103 reads bytes #102..#103.
     pub fn read_wyde(&self, addr: u64) -> u16 {
-        let addr = addr & !1;
-        let b0 = self.read_byte(addr) as u16;
-        let b1 = self.read_byte(addr.wrapping_add(1)) as u16;
-        (b0 << 8) | b1
+        u16::from_be_bytes(self.memory.read(addr & !1))
     }
 
     /// Write a wyde (2 bytes) to memory at the address rounded down to a
     /// multiple of 2: `M_2[A] = M_2[2*floor(A/2)]`.
     pub fn write_wyde(&mut self, addr: u64, value: u16) {
         let addr = addr & !1;
-        self.write_byte(addr, (value >> 8) as u8);
-        self.write_byte(addr.wrapping_add(1), value as u8);
+        self.memory.write(addr, value.to_be_bytes());
+        self.journal_write(addr, 2);
     }
 
     /// Read a tetra (4 bytes) from memory at the address rounded down to a
     /// multiple of 4: `M_4[A] = M_4[4*floor(A/4)]`.
     pub fn read_tetra(&self, addr: u64) -> u32 {
-        let addr = addr & !3;
-        let b0 = self.read_byte(addr) as u32;
-        let b1 = self.read_byte(addr.wrapping_add(1)) as u32;
-        let b2 = self.read_byte(addr.wrapping_add(2)) as u32;
-        let b3 = self.read_byte(addr.wrapping_add(3)) as u32;
-        (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+        u32::from_be_bytes(self.memory.read(addr & !3))
     }
 
     /// Write a tetra (4 bytes) to memory at the address rounded down to a
     /// multiple of 4: `M_4[A] = M_4[4*floor(A/4)]`.
     pub fn write_tetra(&mut self, addr: u64, value: u32) {
         let addr = addr & !3;
-        self.write_byte(addr, (value >> 24) as u8);
-        self.write_byte(addr.wrapping_add(1), (value >> 16) as u8);
-        self.write_byte(addr.wrapping_add(2), (value >> 8) as u8);
-        self.write_byte(addr.wrapping_add(3), value as u8);
+        self.memory.write(addr, value.to_be_bytes());
+        self.journal_write(addr, 4);
     }
 
     /// Read an octa (8 bytes) from memory at the address rounded down to a
     /// multiple of 8: `M_8[A] = M_8[8*floor(A/8)]`.
     /// Example: any address in #100..#107 reads bytes #100..#107.
     pub fn read_octa(&self, addr: u64) -> u64 {
-        let addr = addr & !7;
-        let b0 = self.read_byte(addr) as u64;
-        let b1 = self.read_byte(addr.wrapping_add(1)) as u64;
-        let b2 = self.read_byte(addr.wrapping_add(2)) as u64;
-        let b3 = self.read_byte(addr.wrapping_add(3)) as u64;
-        let b4 = self.read_byte(addr.wrapping_add(4)) as u64;
-        let b5 = self.read_byte(addr.wrapping_add(5)) as u64;
-        let b6 = self.read_byte(addr.wrapping_add(6)) as u64;
-        let b7 = self.read_byte(addr.wrapping_add(7)) as u64;
-        (b0 << 56) | (b1 << 48) | (b2 << 40) | (b3 << 32) | (b4 << 24) | (b5 << 16) | (b6 << 8) | b7
+        u64::from_be_bytes(self.memory.read(addr & !7))
     }
 
     /// Write an octa (8 bytes) to memory at the address rounded down to a
     /// multiple of 8: `M_8[A] = M_8[8*floor(A/8)]`.
     pub fn write_octa(&mut self, addr: u64, value: u64) {
         let addr = addr & !7;
-        self.write_byte(addr, (value >> 56) as u8);
-        self.write_byte(addr.wrapping_add(1), (value >> 48) as u8);
-        self.write_byte(addr.wrapping_add(2), (value >> 40) as u8);
-        self.write_byte(addr.wrapping_add(3), (value >> 32) as u8);
-        self.write_byte(addr.wrapping_add(4), (value >> 24) as u8);
-        self.write_byte(addr.wrapping_add(5), (value >> 16) as u8);
-        self.write_byte(addr.wrapping_add(6), (value >> 8) as u8);
-        self.write_byte(addr.wrapping_add(7), value as u8);
+        self.memory.write(addr, value.to_be_bytes());
+        self.journal_write(addr, 8);
     }
 
     /// Fetch the next instruction from memory and decode it.

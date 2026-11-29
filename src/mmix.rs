@@ -16,6 +16,7 @@ mod trap;
 
 pub use display::ValueFormat;
 pub use host::{Host, StdHost};
+use memory::Memory;
 use registers::{RA_D, RA_I, RA_O, RA_ROUND_SHIFT, RA_U, RA_V, RA_W, RA_X, RA_Z, SAVE_SPECIALS};
 pub use registers::{RA_MAX, SpecialReg};
 use stack::PopFrame;
@@ -49,11 +50,9 @@ pub struct MMix {
     /// Indexed by SpecialReg enum values
     special_regs: [u64; 32],
 
-    /// Virtual memory
-    /// this should use paging/segmentation
-    /// Key is the memory address, value is the byte
-    /// Iteration order is unspecified; [`MMix::occupied`] sorts it.
-    memory: HashMap<u64, u8>,
+    /// Virtual memory: 2^64 bytes, allocated in pages as written. An address
+    /// never written reads as zero; [`MMix::occupied`] lists the nonzero bytes.
+    memory: Memory,
 
     /// Program counter (location of next instruction)
     pc: u64,
@@ -123,7 +122,7 @@ impl MMix {
         let mut mmix = Self {
             general_regs: [0; 256],
             special_regs: [0; 32],
-            memory: HashMap::new(),
+            memory: Memory::new(),
             pc: 0,
             file_handles: HashMap::new(),
             exit_code: 0,
