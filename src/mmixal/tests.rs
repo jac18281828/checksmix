@@ -15,6 +15,7 @@ mod operands;
 mod passes;
 mod preprocess;
 mod source_loc;
+mod special;
 mod symbols;
 mod tree;
 

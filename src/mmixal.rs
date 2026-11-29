@@ -684,6 +684,9 @@ pub struct MMixAssembler {
     /// Where the currently open `BSPEC` was written, for the
     /// unterminated-at-end-of-input diagnostic.
     bspec_open_site: Option<(String, usize, usize)>,
+    /// Every `BSPEC` block pass 2 assembled, in source order; what
+    /// `generate_object_code` hands the `.mmo` writer.
+    special_blocks: Vec<crate::mmo::SpecialBlock>,
     /// First (file, line) a still-predefined name was named in an operand.
     /// A later label/IS/GREG redefining that name is an error exactly when
     /// this is populated: the reference already saw the predefined value.
@@ -891,6 +894,7 @@ impl MMixAssembler {
             local_declarations: Vec::new(),
             in_special_mode: false,
             bspec_open_site: None,
+            special_blocks: Vec::new(),
             predefined_used_at: HashMap::new(),
             warnings: Vec::new(),
         }
@@ -954,6 +958,7 @@ impl MMixAssembler {
     pub fn generate_object_code(&self) -> Vec<u8> {
         crate::mmo::MmoGenerator::new(self.instructions.clone(), self.labels.clone())
             .with_debug_strings(self.debug_strings.clone())
+            .with_special_blocks(self.special_blocks.clone())
             .with_greg_inits(self.greg_inits.clone())
             .generate()
     }

@@ -1,3 +1,7 @@
+0.5.1 (unreleased)
+
+* A `BSPEC n … ESPEC` block's data now reaches the object file as one `lop_spec` record of type `n`, written at the block's position in the loaded data; block data is now evaluated and diagnosed like other data, so `BYTE Undefined` inside a block is an error and a predefined symbol a block uses cannot be redefined later; `MmoDecoder` skips every `lop_spec` type but the `debug` string table's `#4442`, logging each skip at `debug`; and `BSPEC #4442` is now an error
+
 0.5.0 (2026-11-16)
 
 * **Breaking: `MMixAssembler`'s `instructions`, `symbols`, `labels` and `greg_inits` fields are private, and `MMixAssembler::encode_instruction_bytes` is gone.** `asm.labels` is now `asm.labels()`, a map that keys a root name without its colon; `asm.greg_inits` is now `asm.greg_inits()`, the `GREG` register and value pairs in allocation order; `asm.instructions.is_empty()` is now `asm.is_empty()`. `instructions` and `symbols` have no replacement, and an object file comes from `generate_object_code`

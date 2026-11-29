@@ -7,6 +7,8 @@ use super::SourceLoc;
 use super::SymbolType;
 use super::instructions::MMixInstruction;
 use super::tree::Children;
+use crate::encode::encode_instruction_bytes;
+use crate::mmo::{LOP_SPEC_DEBUG_STRING, SpecialBlock};
 use tracing::{debug, instrument};
 
 /// Whether binding a statement's label first rejects a location counter
@@ -50,6 +52,7 @@ impl MMixAssembler {
         self.local_declarations.clear();
         self.in_special_mode = false;
         self.bspec_open_site = None;
+        self.special_blocks.clear();
         self.predefined_used_at.clear();
         self.warnings.clear();
     }
@@ -142,6 +145,7 @@ impl MMixAssembler {
         self.current_prefix.clear();
         self.local_occurrence = [0; 10];
         self.in_special_mode = false;
+        self.special_blocks.clear();
         self.greg_inits_seen = 0;
 
         debug!("Pass 2: Generating instructions");
@@ -319,9 +323,7 @@ impl MMixAssembler {
                     match directive_pair.as_rule() {
                         Rule::data_directive => {
                             if self.in_special_mode {
-                                // Discarded: no bytes, no address movement,
-                                // but a label on the line still binds to
-                                // the (unmoved) current address.
+                                self.scan_uses_for_redefinition(&directive_pair);
                                 let here = SymbolType::Constant(self.current_addr);
                                 self.bind_pending_label(
                                     &mut pending_label,
@@ -597,7 +599,8 @@ impl MMixAssembler {
     }
 
     /// `BSPEC expr`: opens special mode. `BSPEC` does not nest, and its
-    /// operand must fit in two bytes.
+    /// operand must fit in two bytes and differ from the type the `debug`
+    /// string table owns.
     fn open_special_mode(&mut self, pair: pest::iterators::Pair<Rule>) -> Result<(), String> {
         let (line, col) = pair.line_col();
         if self.in_special_mode {
@@ -618,6 +621,12 @@ impl MMixAssembler {
                 self.current_filename, op_line, op_col, value
             ));
         }
+        if value == u64::from(LOP_SPEC_DEBUG_STRING) {
+            return Err(format!(
+                "{}:{}:{}: syntax error: BSPEC type #{:X} is reserved for the debug string table",
+                self.current_filename, op_line, op_col, LOP_SPEC_DEBUG_STRING
+            ));
+        }
         self.in_special_mode = true;
         self.bspec_open_site = Some((self.current_filename.clone(), line, col));
         Ok(())
@@ -636,6 +645,31 @@ impl MMixAssembler {
         self.in_special_mode = false;
         self.bspec_open_site = None;
         Ok(())
+    }
+
+    /// Pass 2's `BSPEC`: starts the block that collects the data until its
+    /// `ESPEC`, recording the location counter's address unless it has
+    /// passed the end of memory.
+    fn begin_special_block(&mut self, pair: pest::iterators::Pair<Rule>) -> Result<(), String> {
+        let mut parts = Children::of(pair);
+        let _keyword = parts.next();
+        let record_type = self.parse_number(parts.required()?)?;
+        self.special_blocks.push(SpecialBlock::new(
+            record_type as u16,
+            (!self.past_end).then_some(self.current_addr),
+        ));
+        self.in_special_mode = true;
+        Ok(())
+    }
+
+    /// Appends the bytes `instructions` assemble to the open special block.
+    fn append_special_data(&mut self, instructions: &[MMixInstruction]) {
+        let Some(block) = self.special_blocks.last_mut() else {
+            return;
+        };
+        for instruction in instructions {
+            block.append(&encode_instruction_bytes(instruction));
+        }
     }
 
     /// Second pass: generate actual instructions with resolved labels.
@@ -687,6 +721,8 @@ impl MMixAssembler {
                         Rule::data_directive => {
                             if self.in_special_mode {
                                 self.restore_pending_label(&mut label_name, AddrCheck::Required)?;
+                                let instructions = self.parse_data_directive(directive_pair)?;
+                                self.append_special_data(&instructions);
                                 self.restore_pending_local(&mut pending_local);
                             } else {
                                 let item = directive_pair.line_col();
@@ -745,7 +781,7 @@ impl MMixAssembler {
                         }
                         Rule::local_directive => {}
                         Rule::bspec_directive => {
-                            self.in_special_mode = true;
+                            self.begin_special_block(directive_pair)?;
                         }
                         Rule::espec_directive => {
                             self.in_special_mode = false;

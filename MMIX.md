@@ -153,10 +153,16 @@ until a `LOC` moves the counter to a valid one again.
 `PREFIX`, `GREG`, `LOCAL` and the four data directives are legal — an
 instruction or any other directive between them is an error, and `BSPEC`
 does not nest. `IS`, `PREFIX`, `GREG` and `LOCAL` keep their full effect
-there; the location counter does not move, and a `BYTE`/`WYDE`/`TETRA`/`OCTA`
-list inside emits nothing to the object file at all — no MMIX loader would
-have loaded it anyway. A label after `ESPEC` has exactly the address it would
-have if the whole block were deleted.
+there; the location counter does not move. The block's `BYTE`/`WYDE`/`TETRA`/
+`OCTA` values are evaluated and diagnosed as they are outside a block, then
+reach the object file as one `lop_spec` record whose type is the `BSPEC`
+operand; MMIX loaders skip it. Values are written big-endian from the start
+of the record, each at the next multiple of its width (an `OCTA`'s at the next
+multiple of 4), with zero bytes between and after. The record sits in the
+loaded data at the location counter's address when `BSPEC` opened. A label
+after `ESPEC` has exactly the address it would have if the whole block were
+deleted. The type `#4442` is reserved for the `debug` string table, and
+`BSPEC #4442` is an error.
 
 ### Expressions
 
