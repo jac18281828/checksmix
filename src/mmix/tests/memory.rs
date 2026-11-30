@@ -1572,6 +1572,42 @@ fn the_first_32_pages_of_each_segment_have_a_cache_slot_apiece() {
     assert_eq!(slots.len(), 128);
 }
 
+/// Page `p` of segment `s` for `p` below 32: one of the 128 pages the cache
+/// holds at once.
+fn first_pages() -> impl Iterator<Item = u64> {
+    (0..4_u64).flat_map(|segment| (0..32).map(move |page| (segment << 48) + page))
+}
+
+#[test]
+fn the_cache_holds_the_first_256_kib_of_all_four_segments_at_once() {
+    let mut mmix = MMix::new();
+    for number in first_pages() {
+        mmix.write_octa(number * PAGE_SIZE as u64, number + 1);
+    }
+    assert!(first_pages().all(|number| mmix.memory.is_cached(number)));
+}
+
+#[test]
+fn page_32_of_the_code_segment_evicts_only_page_0_of_the_data_segment() {
+    let mut mmix = MMix::new();
+    let page = PAGE_SIZE as u64;
+    let data_page_0 = 1 << 48;
+    for number in first_pages() {
+        mmix.write_octa(number * page, number + 1);
+    }
+    mmix.write_octa(32 * page, 33);
+    assert!(mmix.memory.is_cached(32));
+    assert!(!mmix.memory.is_cached(data_page_0));
+    assert!(
+        first_pages()
+            .filter(|&number| number != data_page_0)
+            .all(|number| mmix.memory.is_cached(number))
+    );
+    assert_eq!(mmix.read_octa(data_page_0 * page), data_page_0 + 1);
+    assert!(mmix.memory.is_cached(data_page_0));
+    assert!(!mmix.memory.is_cached(32));
+}
+
 #[test]
 fn pages_that_share_a_cache_slot_read_back_their_own_values() {
     let mut mmix = MMix::new();

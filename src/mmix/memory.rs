@@ -20,8 +20,9 @@ const SLOTS: usize = 128;
 /// segments of negative addresses share those quarters.
 const SEGMENT_SLOTS: u64 = (SLOTS / 4) as u64;
 
-/// How far right a page number shifts to leave its segment, address bits
-/// 61 and up.
+/// The shift that turns a page number into its segment. A segment is
+/// address bits 61 to 63, and with 2^13-byte pages those are page-number bits
+/// 48 to 50; the page number's bits 51 to 63 are the 13 that are always zero.
 const SEGMENT_SHIFT: u32 = 61 - PAGE_SIZE.trailing_zeros();
 
 /// A cached page: its number and its index into the page list.
@@ -52,21 +53,20 @@ struct Page {
 ///
 /// A page, once allocated, stays until the memory is dropped. The page map
 /// finds any page; a direct-mapped cache in front of it finds a page with one
-/// comparison. Page `p` of segment `s` has one cache slot, `(32s + p) % 128`,
-/// and the slot remembers the last page that used it.
+/// comparison. Each page has one cache slot, [`slot_of`], and the slot holds
+/// the last page that used it.
 ///
 /// The cache follows four rules:
 ///
 /// - **Direct-mapped, so a hit costs one comparison and no write.** A cache
-///   kept in recently-used order rewrites itself whenever a program switches
-///   between two hot pages, which a call-heavy program does on most accesses.
+///   kept in recently-used order is rewritten on every switch between two hot
+///   pages, such as a program's code and its stack.
 /// - **A segment term in the slot.** The four segments start at page numbers
 ///   whose low bits are all zero, so the page number alone would send the
 ///   first page of code, data, pool and stack to one slot. With the term,
 ///   each segment's first 32 pages, 256 KiB, have slots of their own.
 /// - **No replacement policy.** A page takes its slot from whatever page held
-///   it. A typical program touches a handful of pages, each with a slot of its
-///   own. Two pages share a slot only when a segment passes 256 KiB, or when
+///   it. Two pages share a slot only when a segment passes 256 KiB, or when
 ///   a negative address meets the positive segment it aliases; a miss then
 ///   costs one page-map lookup.
 /// - **Deterministic.** Which page holds a slot depends only on the order of
@@ -84,6 +84,14 @@ impl Memory {
             pages: Vec::new(),
             slots: [const { Cell::new(None) }; SLOTS],
         }
+    }
+
+    /// Whether page `number` holds its cache slot.
+    #[cfg(test)]
+    pub(super) fn is_cached(&self, number: u64) -> bool {
+        self.slots[slot_of(number)]
+            .get()
+            .is_some_and(|slot| slot.number == number)
     }
 
     fn cache(&self, number: u64, index: usize) {
