@@ -602,9 +602,17 @@ struct SourceUnit {
     original: String,
 }
 
-/// The file, line and column of the first `debug` directive past the
-/// string table's 256-entry limit, if the program has one.
-type DebugDirectiveOverflow = Option<(String, usize, usize)>;
+/// Where a `debug` directive is: file, 1-based line and 1-based column.
+type DebugDirectiveSite = (String, usize, usize);
+
+/// The first fault `debug` directives record, in program order.
+#[derive(Debug, PartialEq)]
+enum DebugDirectiveFault {
+    /// A directive past the string table's 256-entry limit.
+    TableOverflow(DebugDirectiveSite),
+    /// A directive whose text holds a double quote.
+    QuoteInText(DebugDirectiveSite),
+}
 
 pub struct MMixAssembler {
     /// Input translation units in command-line order.
@@ -654,10 +662,11 @@ pub struct MMixAssembler {
     /// `debug_strings()` returns, and what `generate_object_code` hands the
     /// `.mmo` writer.
     debug_strings: Vec<Vec<u8>>,
-    /// The file, original line and column of the first `debug` directive
-    /// past the table's 256-entry limit, if the program has one. `parse`
-    /// turns this into an assembly error before walking either pass.
-    debug_directive_overflow: DebugDirectiveOverflow,
+    /// The first `debug` directive fault in program order, if the program
+    /// has one: a directive past the table's 256-entry limit, or one whose
+    /// text holds a double quote. `parse` turns it into an assembly error
+    /// before walking either pass.
+    debug_directive_fault: Option<DebugDirectiveFault>,
     /// The ten local-label lists, one per digit: each holds every `dH`
     /// occurrence's bound value, in source order, across the whole program.
     /// Built by pass 1; pass 2 reads them and appends nothing.
@@ -862,7 +871,7 @@ impl MMixAssembler {
 
         // Blank whole-line comments, then expand debug directives.
         let blanked_source = Self::blank_whole_line_comments(source);
-        let (preprocessed_source, debug_strings, overflow) =
+        let (preprocessed_source, debug_strings, fault) =
             Self::preprocess_debug(&blanked_source, filename, 0);
 
         Self {
@@ -887,7 +896,7 @@ impl MMixAssembler {
             current_unit_index: 0,
             debug_info: BTreeMap::new(),
             debug_strings,
-            debug_directive_overflow: overflow,
+            debug_directive_fault: fault,
             local_labels: Default::default(),
             local_occurrence: [0; 10],
             local_pending_digit: None,
@@ -907,11 +916,11 @@ impl MMixAssembler {
         let source = Self::strip_byte_order_mark(source);
         let start_index = self.debug_strings.len();
         let blanked_source = Self::blank_whole_line_comments(source);
-        let (preprocessed, mut strings, overflow) =
+        let (preprocessed, mut strings, fault) =
             Self::preprocess_debug(&blanked_source, filename, start_index);
         self.debug_strings.append(&mut strings);
-        if self.debug_directive_overflow.is_none() {
-            self.debug_directive_overflow = overflow;
+        if self.debug_directive_fault.is_none() {
+            self.debug_directive_fault = fault;
         }
         self.sources.push(SourceUnit {
             filename: filename.to_string(),

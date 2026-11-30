@@ -489,7 +489,6 @@ fn test_lines_that_are_not_a_debug_directive_pass_through_unchanged() {
         "debugger \"hi\"\n",
         "debug \"hi\" x\n",
         "debug \"hi\" % c\n",
-        "debug \"a\"b\"\n",
         "debug\"hi\"\n",
         "Ldebug \"x\"\n",
         "DEBUG \"x\"\n",
@@ -518,7 +517,11 @@ fn test_debug_directive_overflow_column_counts_characters_not_bytes() {
         assert_eq!(strings, vec![b"x".to_vec()], "captures for {source:?}");
         assert_eq!(
             overflow,
-            Some(("t.mms".to_string(), 1, expected_col)),
+            Some(DebugDirectiveFault::TableOverflow((
+                "t.mms".to_string(),
+                1,
+                expected_col
+            ))),
             "overflow column for {source:?}"
         );
     }

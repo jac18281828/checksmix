@@ -1,6 +1,6 @@
 //! Source preprocessing: whole-line comment blanking, `debug` directive expansion, and `INCLUDE` resolution.
 
-use super::DebugDirectiveOverflow;
+use super::DebugDirectiveFault;
 use super::MMixAssembler;
 use crate::mmix::TrapCode;
 use std::path::Path;
@@ -67,27 +67,29 @@ impl MMixAssembler {
     ///
     /// Returns the preprocessed source, the strings this source's
     /// directives contributed (in `K` order), and the file/line/column of
-    /// the first directive to exceed the table's 256-entry limit, if any —
-    /// `parse` turns that into an assembly error rather than emitting a `K`
-    /// that cannot fit `TRAP`'s one-byte `Z`.
+    /// the first directive to exceed the table's 256-entry limit or to hold
+    /// a double quote in its text, whichever comes first — `parse` turns that
+    /// into an assembly error rather than emitting a `K` that cannot fit
+    /// `TRAP`'s one-byte `Z`.
     pub(super) fn preprocess_debug(
         source: &str,
         filename: &str,
         start_index: usize,
-    ) -> (String, Vec<Vec<u8>>, DebugDirectiveOverflow) {
+    ) -> (String, Vec<Vec<u8>>, Option<DebugDirectiveFault>) {
         let mut result = String::new();
         let mut strings = Vec::new();
-        let mut overflow = None;
+        let mut fault = None;
 
         for (index, line) in source.lines().enumerate() {
+            let site = |label: Option<&str>| {
+                let col = label.map_or(0, |l| l.chars().count()) + 1;
+                (filename.to_string(), index + 1, col)
+            };
             match match_debug_line(line) {
-                Some((label, text)) => {
+                Some((label, DebugText::Text(text))) => {
                     let k = start_index + strings.len();
                     if k > 255 {
-                        if overflow.is_none() {
-                            let col = label.map_or(0, |l| l.chars().count()) + 1;
-                            overflow = Some((filename.to_string(), index + 1, col));
-                        }
+                        fault.get_or_insert(DebugDirectiveFault::TableOverflow(site(label)));
                     } else {
                         result.push_str(&debug_trap_line(label.unwrap_or(""), k));
                     }
@@ -97,7 +99,10 @@ impl MMixAssembler {
                     // value.
                     strings.push(text.as_bytes().to_vec());
                 }
-                None => {
+                matched => {
+                    if let Some((label, DebugText::QuoteInText)) = matched {
+                        fault.get_or_insert(DebugDirectiveFault::QuoteInText(site(label)));
+                    }
                     result.push_str(line);
                     result.push('\n');
                 }
@@ -105,7 +110,7 @@ impl MMixAssembler {
         }
 
         debug!("Preprocessed source:\n{}", result);
-        (result, strings, overflow)
+        (result, strings, fault)
     }
 
     /// Expand `INCLUDE <file>` directives into an ordered list of translation
@@ -300,11 +305,18 @@ fn debug_trap_line(prefix: &str, k: usize) -> String {
     format!("{line}TRAP\t0,#{code:02X},{k}\n")
 }
 
+/// What follows a `debug` keyword: the quoted text of a well-formed
+/// directive, or a quote after the text's closing quote.
+enum DebugText<'a> {
+    Text(&'a str),
+    QuoteInText,
+}
+
 /// Matches one line against a `debug "text"` directive: an optional
 /// label (blanks included, which the caller keeps as spaces and counts
 /// toward its overflow column) and the quoted text. A blank is any
 /// `char::is_whitespace` character.
-fn match_debug_line(line: &str) -> Option<(Option<&str>, &str)> {
+fn match_debug_line(line: &str) -> Option<(Option<&str>, DebugText<'_>)> {
     if let Some((label_end, text)) = match_labeled_debug(line) {
         return Some((Some(&line[..label_end]), text));
     }
@@ -315,7 +327,7 @@ fn match_debug_line(line: &str) -> Option<(Option<&str>, &str)> {
 /// The labeled form: a run of blanks, alone or after a leading token,
 /// directly ahead of the keyword. Returns the label's byte length and
 /// the captured text.
-fn match_labeled_debug(line: &str) -> Option<(usize, &str)> {
+fn match_labeled_debug(line: &str) -> Option<(usize, DebugText<'_>)> {
     let ws_start = line.char_indices().find(|(_, c)| c.is_whitespace())?.0;
     let label_end = line[ws_start..]
         .char_indices()
@@ -327,8 +339,9 @@ fn match_labeled_debug(line: &str) -> Option<(usize, &str)> {
 
 /// The keyword, its required trailing blank, and the quoted text,
 /// starting at `start`. Rejects a missing blank or opening quote, an
-/// unterminated text, and any non-blank text after the closing quote.
-fn match_debug_after(line: &str, start: usize) -> Option<&str> {
+/// unterminated text, and any non-blank text after the closing quote;
+/// another quote after the closing quote is `DebugText::QuoteInText`.
+fn match_debug_after(line: &str, start: usize) -> Option<DebugText<'_>> {
     let rest = line.get(start..)?.strip_prefix("debug")?;
     let ws_end = rest
         .char_indices()
@@ -339,8 +352,12 @@ fn match_debug_after(line: &str, start: usize) -> Option<&str> {
     }
     let after_quote = rest[ws_end..].strip_prefix('"')?;
     let close = after_quote.find('"')?;
-    if after_quote[close + 1..].chars().any(|c| !c.is_whitespace()) {
+    let trailing = &after_quote[close + 1..];
+    if trailing.contains('"') {
+        return Some(DebugText::QuoteInText);
+    }
+    if trailing.chars().any(|c| !c.is_whitespace()) {
         return None;
     }
-    Some(&after_quote[..close])
+    Some(DebugText::Text(&after_quote[..close]))
 }

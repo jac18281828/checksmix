@@ -1,5 +1,6 @@
 //! The two-pass walk: `parse`, per-statement dispatch, and special-mode (`BSPEC`/`ESPEC`) handling.
 
+use super::DebugDirectiveFault;
 use super::MMixAssembler;
 use super::MMixalParser;
 use super::Rule;
@@ -59,11 +60,20 @@ impl MMixAssembler {
 
     pub fn parse(&mut self) -> Result<(), String> {
         self.reset_parse_state();
-        if let Some((file, line, col)) = &self.debug_directive_overflow {
-            return Err(format!(
-                "{file}:{line}:{col}: error: too many `debug` directives in this \
-                 program; the string table holds at most 256"
-            ));
+        match &self.debug_directive_fault {
+            Some(DebugDirectiveFault::TableOverflow((file, line, col))) => {
+                return Err(format!(
+                    "{file}:{line}:{col}: error: too many `debug` directives in this \
+                     program; the string table holds at most 256"
+                ));
+            }
+            Some(DebugDirectiveFault::QuoteInText((file, line, col))) => {
+                return Err(format!(
+                    "{file}:{line}:{col}: syntax error: a debug string cannot \
+                     contain a double quote"
+                ));
+            }
+            None => {}
         }
 
         debug!("Starting MMIXAL parsing (two-pass)");

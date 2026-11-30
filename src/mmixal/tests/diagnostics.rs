@@ -857,6 +857,76 @@ fn test_too_many_debug_directives_names_file_line_and_column() {
     );
 }
 
+const DEBUG_QUOTE_MESSAGE: &str = "syntax error: a debug string cannot contain a double quote";
+
+#[test]
+fn test_debug_string_holding_a_quote_names_the_quote() {
+    assert_eq!(
+        assemble_err("Main HALT\n\ndebug \"a \\\"quoted\\\" b\"\n"),
+        format!("<test>:3:1: {DEBUG_QUOTE_MESSAGE}")
+    );
+    assert_eq!(
+        assemble_err("Main HALT\n\nL debug \"a\"b\"\n"),
+        format!("<test>:3:3: {DEBUG_QUOTE_MESSAGE}")
+    );
+}
+
+#[test]
+fn test_debug_quote_error_before_overflow_wins() {
+    let mut source = String::from("debug \"a\"b\"\n");
+    for _ in 0..257 {
+        source.push_str("debug \"x\"\n");
+    }
+    assert_eq!(
+        assemble_err(&source),
+        format!("<test>:1:1: {DEBUG_QUOTE_MESSAGE}")
+    );
+}
+
+#[test]
+fn test_debug_overflow_before_quote_error_wins() {
+    let mut source = String::new();
+    for _ in 0..257 {
+        source.push_str("debug \"x\"\n");
+    }
+    source.push_str("debug \"a\"b\"\n");
+    assert!(assemble_err(&source).starts_with("<test>:257:1: error: too many"));
+}
+
+#[test]
+fn test_debug_quote_error_in_a_later_unit_names_that_unit() {
+    let mut asm = MMixAssembler::new("Main debug \"ok\"\n HALT\n", "<first>");
+    asm.add_source("debug \"a\"b\"\n", "<second>");
+    assert_eq!(
+        asm.parse().unwrap_err(),
+        format!("<second>:1:1: {DEBUG_QUOTE_MESSAGE}")
+    );
+}
+
+#[test]
+fn test_debug_quote_error_in_an_earlier_unit_wins_over_a_later_one() {
+    let mut asm = MMixAssembler::new("Main debug \"a\"b\"\n HALT\n", "<first>");
+    asm.add_source("debug \"c\"d\"\n", "<second>");
+    assert_eq!(
+        asm.parse().unwrap_err(),
+        format!("<first>:1:6: {DEBUG_QUOTE_MESSAGE}")
+    );
+}
+
+#[test]
+fn test_other_debug_lines_are_unchanged() {
+    for source in [
+        "Main debug \"plain\"\n HALT\n",
+        "Main debug \"\"\n HALT\n",
+        "Main HALT\nL debug \"x\"\n",
+    ] {
+        let mut asm = MMixAssembler::new(source, "<test>");
+        assert!(asm.parse().is_ok(), "{source:?}");
+    }
+    let err = assemble_err("debug \"x\" trailing\n");
+    assert!(err.contains("unknown operation"), "{err}");
+}
+
 #[test]
 fn test_bspec_unterminated_names_the_bspec_keywords_column() {
     assert_eq!(
