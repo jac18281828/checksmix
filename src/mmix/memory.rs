@@ -16,7 +16,8 @@ const _: () = assert!(PAGE_SIZE.is_power_of_two() && PAGE_SIZE >= 8192);
 const SLOTS: usize = 128;
 
 /// Consecutive cache slots each segment's pages start in: a quarter of the
-/// cache for each of MMIX's four segments.
+/// cache for each of MMIX's four segments of positive addresses. The four
+/// segments of negative addresses share those quarters.
 const SEGMENT_SLOTS: u64 = (SLOTS / 4) as u64;
 
 /// How far right a page number shifts to leave its segment, address bits
@@ -30,7 +31,9 @@ struct Slot {
     index: usize,
 }
 
-/// The cache slot for page `number`: page `p` of segment `s` goes to slot
+/// The cache slot for page `number`: `(32s + number) % 128`, where `s` is
+/// the segment, `number >> SEGMENT_SHIFT`. Every segment starts at a
+/// multiple of 128 pages, so page `p` of segment `s` goes to slot
 /// `(32s + p) % 128`.
 pub(super) fn slot_of(number: u64) -> usize {
     let segment = number >> SEGMENT_SHIFT;
@@ -62,9 +65,10 @@ struct Page {
 ///   first page of code, data, pool and stack to one slot. With the term,
 ///   each segment's first 32 pages, 256 KiB, have slots of their own.
 /// - **No replacement policy.** A page takes its slot from whatever page held
-///   it. Programs touch one to three pages, so they never contend for a slot;
-///   two hot pages share one only when a segment passes 256 KiB, and then a
-///   miss costs one page-map lookup.
+///   it. A typical program touches a handful of pages, each with a slot of its
+///   own. Two pages share a slot only when a segment passes 256 KiB, or when
+///   a negative address meets the positive segment it aliases; a miss then
+///   costs one page-map lookup.
 /// - **Deterministic.** Which page holds a slot depends only on the order of
 ///   accesses, so every run of a program takes the same path.
 pub(super) struct Memory {

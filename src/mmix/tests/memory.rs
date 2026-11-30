@@ -1581,16 +1581,18 @@ fn pages_that_share_a_cache_slot_read_back_their_own_values() {
     let crossing = [32 * page + 16, data_segment + 16];
     assert!(addrs.iter().all(|a| slot_of(a / page) == slot_of(0)));
     assert_eq!(slot_of(crossing[0] / page), slot_of(crossing[1] / page));
-    for (i, &addr) in addrs.iter().chain(&crossing).enumerate() {
-        mmix.write_octa(addr, 0x0101_0101_0101_0101 * (i as u64 + 1));
+    let octas: Vec<(u64, u64)> = addrs
+        .iter()
+        .chain(&crossing)
+        .enumerate()
+        .map(|(i, &addr)| (addr, 0x0101_0101_0101_0101 * (i as u64 + 1)))
+        .collect();
+    for &(addr, value) in &octas {
+        mmix.write_octa(addr, value);
     }
     for _ in 0..2 {
-        for (i, &addr) in addrs.iter().chain(&crossing).enumerate() {
-            assert_eq!(
-                mmix.read_octa(addr),
-                0x0101_0101_0101_0101 * (i as u64 + 1),
-                "address {addr:#x}"
-            );
+        for &(addr, value) in &octas {
+            assert_eq!(mmix.read_octa(addr), value, "address {addr:#x}");
         }
     }
 }
