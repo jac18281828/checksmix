@@ -1,4 +1,4 @@
-0.5.1 (unreleased)
+0.9.0 (2026-11-29)
 
 * **Breaking: `MMix::run_bounded`, and so `MMix::run`, no longer sends an end-of-run line to `Host::diagnostic`.** A `Host` no longer receives `Execution stopped at PC=… after N instructions` or `Execution paused at PC=… after N instructions (budget exhausted)`; the returned count and `Stop`, and `get_pc()`, hold the same facts. `checksmix run` no longer prints `Execution stopped …` on stderr, nor `Execution paused … (budget exhausted)` under `--max-steps`
 
