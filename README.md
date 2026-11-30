@@ -157,7 +157,6 @@ Memory: 145 bytes used
 === Executing Program ===
 The first leap year after 2026 is 2028
 HALT trap at PC=0x0000000000000164, exit code=0
-Execution stopped at PC=0x0000000000000168 after 91 instructions
 
 Executed 91 instructions
 

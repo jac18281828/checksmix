@@ -228,8 +228,6 @@ fn cmd_build(files: &[PathBuf], output: Option<&Path>) {
 fn finish_run(mmix: &mut MMix, value_format: ValueFormat, max_steps: Option<NonZeroUsize>) -> ! {
     let (count, stop) = match max_steps {
         Some(budget) => mmix.run_bounded(budget.get()),
-        // Calling `run` here, rather than `run_bounded(usize::MAX)`, keeps
-        // its own tracing span distinct from a budgeted run's.
         None => (mmix.run(), Stop::Halted),
     };
     outln!();

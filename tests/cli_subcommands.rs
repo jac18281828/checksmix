@@ -742,10 +742,7 @@ fn run_halt_with_255_is_unchanged_by_a_budget_it_does_not_need() {
     let lines: Vec<&str> = stderr.lines().collect();
     assert_eq!(
         lines,
-        vec![
-            "HALT trap at PC=0x0000000000000104, exit code=255",
-            "Execution stopped at PC=0x0000000000000108 after 1 instructions",
-        ]
+        vec!["HALT trap at PC=0x0000000000000104, exit code=255"]
     );
     let stdout = String::from_utf8_lossy(&unflagged.stdout);
     assert!(

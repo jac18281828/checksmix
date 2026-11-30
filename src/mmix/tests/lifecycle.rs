@@ -134,38 +134,27 @@ fn run_bounded_stops_at_the_budget_on_a_program_that_never_halts() {
 }
 
 #[test]
-fn run_bounded_halted_diagnostic_matches_runs_pre_existing_text() {
-    let (host, handle) = CaptureHost::new();
-    let mut mmix = MMix::with_host(host);
-    mmix.write_tetra(0, 0xFF000000); // TRIP (halt)
-
-    let (count, stop) = mmix.run_bounded(100);
-    assert_eq!(stop, Stop::Halted);
-    // TRIP itself emits its own diagnostic first; run_bounded's is last.
-    assert_eq!(
-        handle.diagnostics().last(),
-        Some(&format!(
-            "Execution stopped at PC={:#018x} after {} instructions",
-            mmix.get_pc(),
-            count
-        ))
-    );
-}
-
-#[test]
-fn run_bounded_exhausted_diagnostic_is_visibly_different() {
+fn run_bounded_reports_nothing_to_the_host_when_the_budget_runs_out() {
     let (host, handle) = CaptureHost::new();
     let mut mmix = MMix::with_host(host);
     write_infinite_loop(&mut mmix, 0);
 
     let (count, stop) = mmix.run_bounded(1_000);
+    assert_eq!(count, 1_000);
     assert_eq!(stop, Stop::BudgetExhausted);
+    assert!(handle.diagnostics().is_empty());
+}
+
+#[test]
+fn run_bounded_reports_only_the_halt_notice_when_the_program_halts() {
+    let (host, handle) = CaptureHost::new();
+    let mut mmix = MMix::with_host(host);
+    mmix.write_tetra(0, 0x00000000);
+
+    let (_, stop) = mmix.run_bounded(100);
+    assert_eq!(stop, Stop::Halted);
     assert_eq!(
-        handle.diagnostics().last(),
-        Some(&format!(
-            "Execution paused at PC={:#018x} after {} instructions (budget exhausted)",
-            mmix.get_pc(),
-            count
-        ))
+        handle.diagnostics(),
+        vec!["HALT trap at PC=0x0000000000000000, exit code=0".to_string()]
     );
 }

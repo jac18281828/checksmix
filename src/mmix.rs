@@ -349,6 +349,8 @@ impl MMix {
     /// Execute instructions starting from the current PC until the machine
     /// halts or `budget` instructions have run, whichever comes first.
     /// Returns the instruction count and which condition stopped it.
+    /// Reports nothing to the host itself; the instructions it runs report as
+    /// they always do.
     pub fn run_bounded(&mut self, budget: usize) -> (usize, Stop) {
         debug!("Starting MMIX execution");
         let mut count = 0;
@@ -361,16 +363,6 @@ impl MMix {
             }
             count += 1;
         };
-        match stop {
-            Stop::Halted => self.host.diagnostic(&format!(
-                "Execution stopped at PC={:#018x} after {} instructions",
-                self.pc, count
-            )),
-            Stop::BudgetExhausted => self.host.diagnostic(&format!(
-                "Execution paused at PC={:#018x} after {} instructions (budget exhausted)",
-                self.pc, count
-            )),
-        }
         debug!(instruction_count = count, "Execution completed");
         (count, stop)
     }

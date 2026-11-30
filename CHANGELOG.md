@@ -1,5 +1,7 @@
 0.5.1 (unreleased)
 
+* **Breaking: `MMix::run_bounded`, and so `MMix::run`, no longer sends an end-of-run line to `Host::diagnostic`.** A `Host` no longer receives `Execution stopped at PC=… after N instructions` or `Execution paused at PC=… after N instructions (budget exhausted)`; the returned count and `Stop`, and `get_pc()`, hold the same facts. `checksmix run` no longer prints `Execution stopped …` on stderr, nor `Execution paused … (budget exhausted)` under `--max-steps`
+
 * Guest memory is held in 8 KiB pages behind a 128-slot direct-mapped cache, and per-instruction tracing is gone: `pi.mms` takes 8 ns an instruction, from 99 ns (median user time over 21 runs, release build). `RUST_LOG` no longer prints a line per instruction or per memory byte; step a program in `mmixdb` to watch it run. No public signature or observable behaviour changes
 
 * A `BSPEC n … ESPEC` block's data now reaches the object file as one `lop_spec` record of type `n`, written at the block's position in the loaded data; block data is now evaluated and diagnosed like other data, so `BYTE Undefined` inside a block is an error and a predefined symbol a block uses cannot be redefined later; `MmoDecoder` skips every `lop_spec` type but the `debug` string table's `#4442`, logging each skip at `debug`; and `BSPEC #4442` is now an error
