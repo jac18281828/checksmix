@@ -1,7 +1,7 @@
 //! Paged memory, the journal, and the LOAD/STORE opcode family.
 
 use super::*;
-use crate::mmix::memory::PAGE_SIZE;
+use crate::mmix::memory::{PAGE_SIZE, slot_of};
 
 #[test]
 fn test_memory_byte() {
@@ -1563,26 +1563,40 @@ fn journal_enabled_flag_survives_reset_but_the_buffer_does_not() {
 }
 
 #[test]
-fn octas_in_more_pages_than_cache_slots_read_back_their_own_values() {
+fn the_first_32_pages_of_each_segment_have_a_cache_slot_apiece() {
+    let mut slots: Vec<usize> = (0..4_u64)
+        .flat_map(|segment| (0..32).map(move |page| slot_of((segment << 48) + page)))
+        .collect();
+    slots.sort_unstable();
+    slots.dedup();
+    assert_eq!(slots.len(), 128);
+}
+
+#[test]
+fn pages_that_share_a_cache_slot_read_back_their_own_values() {
     let mut mmix = MMix::new();
-    let pages = 8_u64;
-    let addr = |page: u64| page * PAGE_SIZE as u64 + 16;
-    for page in 0..pages {
-        mmix.write_octa(addr(page), 0x0101_0101_0101_0101 * (page + 1));
+    let page = PAGE_SIZE as u64;
+    let data_segment = 0x2000_0000_0000_0000_u64;
+    let addrs = [8, 128 * page + 8, 256 * page + 8];
+    let crossing = [32 * page + 16, data_segment + 16];
+    assert!(addrs.iter().all(|a| slot_of(a / page) == slot_of(0)));
+    assert_eq!(slot_of(crossing[0] / page), slot_of(crossing[1] / page));
+    for (i, &addr) in addrs.iter().chain(&crossing).enumerate() {
+        mmix.write_octa(addr, 0x0101_0101_0101_0101 * (i as u64 + 1));
     }
     for _ in 0..2 {
-        for page in 0..pages {
+        for (i, &addr) in addrs.iter().chain(&crossing).enumerate() {
             assert_eq!(
-                mmix.read_octa(addr(page)),
-                0x0101_0101_0101_0101 * (page + 1),
-                "page {page}"
+                mmix.read_octa(addr),
+                0x0101_0101_0101_0101 * (i as u64 + 1),
+                "address {addr:#x}"
             );
         }
     }
 }
 
 #[test]
-fn octas_in_as_many_pages_as_cache_slots_read_back_in_any_order() {
+fn octas_in_four_pages_read_back_in_any_order() {
     let mut mmix = MMix::new();
     let addr = |page: u64| page * PAGE_SIZE as u64 + 8;
     for page in 0..4 {
@@ -1594,19 +1608,15 @@ fn octas_in_as_many_pages_as_cache_slots_read_back_in_any_order() {
 }
 
 #[test]
-fn a_page_allocated_over_a_full_cache_does_not_shadow_the_evicted_page() {
+fn a_page_allocated_into_an_occupied_slot_does_not_shadow_the_page_it_replaces() {
     let mut mmix = MMix::new();
-    let addr = |page: u64| page * PAGE_SIZE as u64 + 8;
-    for page in 0..4 {
-        mmix.write_octa(addr(page), page + 1);
-    }
-    for page in 0..4 {
-        assert_eq!(mmix.read_octa(addr(page)), page + 1, "page {page}");
-    }
-    mmix.write_octa(addr(4), 5);
-    for page in 0..5 {
-        assert_eq!(mmix.read_octa(addr(page)), page + 1, "page {page}");
-    }
+    let first = 8;
+    let second = 128 * PAGE_SIZE as u64 + 8;
+    mmix.write_octa(first, 1);
+    assert_eq!(mmix.read_octa(first), 1);
+    mmix.write_octa(second, 2);
+    assert_eq!(mmix.read_octa(first), 1);
+    assert_eq!(mmix.read_octa(second), 2);
 }
 
 #[test]

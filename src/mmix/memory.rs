@@ -4,65 +4,37 @@ use super::MMix;
 use std::cell::Cell;
 use std::collections::HashMap;
 
-use recent::{Recent, Slot};
-
 /// Bytes in one page of guest memory: 2^13, because the MMIX definition
 /// requires every page to be at least 2^13 bytes ("virtual address
 /// translation", section 45 of Knuth's MMIX definition). Every legal guest
 /// page therefore covers whole storage pages.
 pub(super) const PAGE_SIZE: usize = 8192;
 
-const SLOTS: usize = 4;
-
 const _: () = assert!(PAGE_SIZE.is_power_of_two() && PAGE_SIZE >= 8192);
 
-mod recent {
-    use super::SLOTS;
+/// Slots in the page cache.
+const SLOTS: usize = 128;
 
-    /// A cached page: its number and its index into the page list.
-    #[derive(Clone, Copy)]
-    pub(super) struct Slot {
-        pub(super) number: u64,
-        pub(super) index: usize,
-    }
+/// Consecutive cache slots each segment's pages start in: a quarter of the
+/// cache for each of MMIX's four segments.
+const SEGMENT_SLOTS: u64 = (SLOTS / 4) as u64;
 
-    /// The most recently used pages, most recent first, at most `SLOTS` of
-    /// them.
-    #[derive(Clone, Copy)]
-    pub(super) struct Recent {
-        slots: [Slot; SLOTS],
-        len: usize,
-    }
+/// How far right a page number shifts to leave its segment, address bits
+/// 61 and up.
+const SEGMENT_SHIFT: u32 = 61 - PAGE_SIZE.trailing_zeros();
 
-    impl Recent {
-        pub(super) const EMPTY: Recent = Recent {
-            slots: [Slot {
-                number: 0,
-                index: 0,
-            }; SLOTS],
-            len: 0,
-        };
+/// A cached page: its number and its index into the page list.
+#[derive(Clone, Copy)]
+struct Slot {
+    number: u64,
+    index: usize,
+}
 
-        /// The cached pages, most recent first.
-        pub(super) fn live(&self) -> &[Slot] {
-            &self.slots[..self.len]
-        }
-
-        /// Put `slot` first, dropping the least recently used page when the
-        /// list is full.
-        pub(super) fn push_front(&mut self, slot: Slot) {
-            self.slots.copy_within(0..SLOTS - 1, 1);
-            self.slots[0] = slot;
-            self.len = (self.len + 1).min(SLOTS);
-        }
-
-        /// Move the page at `position` in [`Recent::live`] to the front.
-        pub(super) fn promote(&mut self, position: usize) {
-            let hit = self.slots[position];
-            self.slots.copy_within(0..position, 1);
-            self.slots[0] = hit;
-        }
-    }
+/// The cache slot for page `number`: page `p` of segment `s` goes to slot
+/// `(32s + p) % 128`.
+pub(super) fn slot_of(number: u64) -> usize {
+    let segment = number >> SEGMENT_SHIFT;
+    (segment * SEGMENT_SLOTS + number) as usize % SLOTS
 }
 
 struct Page {
@@ -75,13 +47,30 @@ struct Page {
 /// the page is `addr % PAGE_SIZE`. At 8 KiB a page there are 2^51 pages, so a
 /// page number leaves its top 13 bits unused.
 ///
-/// The four most recently used pages are remembered by index, so an access to
-/// one of them skips the page map. A page, once allocated, stays until the
-/// memory is dropped.
+/// A page, once allocated, stays until the memory is dropped. The page map
+/// finds any page; a direct-mapped cache in front of it finds a page with one
+/// comparison. Page `p` of segment `s` has one cache slot, `(32s + p) % 128`,
+/// and the slot remembers the last page that used it.
+///
+/// The cache follows four rules:
+///
+/// - **Direct-mapped, so a hit costs one comparison and no write.** A cache
+///   kept in recently-used order rewrites itself whenever a program switches
+///   between two hot pages, which a call-heavy program does on most accesses.
+/// - **A segment term in the slot.** The four segments start at page numbers
+///   whose low bits are all zero, so the page number alone would send the
+///   first page of code, data, pool and stack to one slot. With the term,
+///   each segment's first 32 pages, 256 KiB, have slots of their own.
+/// - **No replacement policy.** A page takes its slot from whatever page held
+///   it. Programs touch one to three pages, so they never contend for a slot;
+///   two hot pages share one only when a segment passes 256 KiB, and then a
+///   miss costs one page-map lookup.
+/// - **Deterministic.** Which page holds a slot depends only on the order of
+///   accesses, so every run of a program takes the same path.
 pub(super) struct Memory {
     page_map: HashMap<u64, usize>,
     pages: Vec<Page>,
-    recent: Cell<Recent>,
+    slots: [Cell<Option<Slot>>; SLOTS],
 }
 
 impl Memory {
@@ -89,25 +78,19 @@ impl Memory {
         Self {
             page_map: HashMap::new(),
             pages: Vec::new(),
-            recent: Cell::new(Recent::EMPTY),
+            slots: [const { Cell::new(None) }; SLOTS],
         }
     }
 
     fn cache(&self, number: u64, index: usize) {
-        let mut recent = self.recent.get();
-        recent.push_front(Slot { number, index });
-        self.recent.set(recent);
+        self.slots[slot_of(number)].set(Some(Slot { number, index }));
     }
 
     fn lookup(&self, number: u64) -> Option<usize> {
-        let mut recent = self.recent.get();
-        if let Some(position) = recent.live().iter().position(|slot| slot.number == number) {
-            let index = recent.live()[position].index;
-            if position != 0 {
-                recent.promote(position);
-                self.recent.set(recent);
-            }
-            return Some(index);
+        if let Some(slot) = self.slots[slot_of(number)].get()
+            && slot.number == number
+        {
+            return Some(slot.index);
         }
         let index = *self.page_map.get(&number)?;
         self.cache(number, index);
