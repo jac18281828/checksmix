@@ -620,47 +620,77 @@ fn check_defs_only_file_exits_zero() {
     );
 }
 
-#[test]
-fn build_defs_only_file_fails_on_instruction_count_not_the_source_guard() {
-    let out = checksmix()
-        .args(["build"])
-        .arg(fixture("defs_only.mms"))
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("no instructions"),
-        "build's existing zero-instruction guard must still fire; stderr: {stderr}"
-    );
-    assert!(
-        !stderr.contains("contributed no source"),
-        "defs_only.mms resolves to a unit; the new guard must not fire; stderr: {stderr}"
-    );
+fn scratch_object(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("checksmix_{}_{}.mmo", name, std::process::id()))
 }
 
 #[test]
-fn mmixasm_defs_only_file_fails_on_instruction_count_not_the_source_guard() {
-    let tmp_mmo = std::env::temp_dir().join("checksmix_test_defs_only_mmixasm.mmo");
-    let out = mmixasm()
-        .arg("-o")
-        .arg(&tmp_mmo)
-        .arg(fixture("defs_only.mms"))
+fn build_source_with_no_instructions_writes_an_object() {
+    for fixture_name in ["comment_only.mms", "defs_only.mms"] {
+        let object = scratch_object(&format!("build_{fixture_name}"));
+        let out = checksmix()
+            .args(["build", "-o"])
+            .arg(&object)
+            .arg(fixture(fixture_name))
+            .output()
+            .unwrap();
+        let written = object.exists();
+        let _ = std::fs::remove_file(&object);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{fixture_name}: {stderr}");
+        assert!(
+            !stderr.contains("contributed no source"),
+            "{fixture_name} resolves to a unit; stderr: {stderr}"
+        );
+        assert!(written, "{fixture_name}: no object written");
+    }
+}
+
+#[test]
+fn mmixasm_source_with_no_instructions_writes_an_object() {
+    for fixture_name in ["comment_only.mms", "defs_only.mms"] {
+        let object = scratch_object(&format!("mmixasm_{fixture_name}"));
+        let out = mmixasm()
+            .arg("-o")
+            .arg(&object)
+            .arg(fixture(fixture_name))
+            .output()
+            .unwrap();
+        let written = object.exists();
+        let _ = std::fs::remove_file(&object);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{fixture_name}: {stderr}");
+        assert!(
+            !stderr.contains("contributed no source"),
+            "{fixture_name} resolves to a unit; stderr: {stderr}"
+        );
+        assert!(written, "{fixture_name}: no object written");
+    }
+}
+
+#[test]
+fn object_built_from_a_source_with_no_instructions_runs_to_the_source_halt() {
+    let object = scratch_object("run_empty");
+    let built = checksmix()
+        .args(["build", "-o"])
+        .arg(&object)
+        .arg(fixture("comment_only.mms"))
         .output()
         .unwrap();
-    let written = tmp_mmo.exists();
-    let _ = std::fs::remove_file(&tmp_mmo);
-    assert_eq!(out.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("No instructions to assemble"),
-        "mmixasm's zero-instruction guard must still fire; stderr: {stderr}"
-    );
-    assert!(
-        !stderr.contains("contributed no source"),
-        "defs_only.mms resolves to a unit; the source guard must not fire; stderr: {stderr}"
-    );
-    assert!(!written, "no object file is written for an empty program");
+    assert_eq!(built.status.code(), Some(0));
+    let from_object = checksmix().arg("run").arg(&object).output().unwrap();
+    let _ = std::fs::remove_file(&object);
+    let from_source = checksmix()
+        .arg("run")
+        .arg(fixture("comment_only.mms"))
+        .output()
+        .unwrap();
+    let halt = "HALT trap at PC=0x0000000000000100, exit code=256";
+    for out in [&from_object, &from_source] {
+        assert_eq!(out.status.code(), Some(0));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(halt), "stderr: {stderr}");
+    }
 }
 
 // ── run --max-steps: stop a program that has not halted ─────────────────────

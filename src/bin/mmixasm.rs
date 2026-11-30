@@ -110,11 +110,6 @@ fn main() {
         eprintln!("{}", warning);
     }
 
-    if assembler.is_empty() {
-        eprintln!("Error: No instructions to assemble");
-        process::exit(1);
-    }
-
     // Generate object code
     let object_code = assembler.generate_object_code();
 

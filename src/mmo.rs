@@ -250,6 +250,21 @@ impl MmoGenerator {
         self
     }
 
+    /// The address of `Main`, else of the first instruction below
+    /// `#2000000000000000`, else `#100`.
+    fn entry_point(&self) -> u64 {
+        self.labels
+            .get("Main")
+            .or_else(|| {
+                self.instructions
+                    .iter()
+                    .find(|(addr, _)| *addr < 0x2000000000000000)
+                    .map(|(addr, _)| addr)
+            })
+            .copied()
+            .unwrap_or(0x100)
+    }
+
     /// Generate the object file: preamble, one `lop_loc` per contiguous run
     /// of assembled bytes followed by that run's data tetras (escaped where
     /// a tetra would otherwise collide with `MM`), the `BSPEC` records
@@ -261,13 +276,23 @@ impl MmoGenerator {
     ///
     /// A `lop_spec` record ends only at the next lopcode, so loaded data
     /// after one always starts with a fresh `lop_loc`.
+    ///
+    /// A program with no instructions yields one zero tetra, `TRAP 0,Halt,0`,
+    /// at the entry point, so the object halts where the source does.
     pub(crate) fn generate(&self) -> Vec<u8> {
         debug!("Generating MMIX object code (.mmo format)");
         let mut mmo = Vec::new();
 
         self.emit_preamble(&mut mmo);
 
-        let mut sorted_instructions: Vec<_> = self.instructions.iter().collect();
+        let entry_point = self.entry_point();
+        let halt = [(entry_point, MMixInstruction::TRAP(0, 0, 0))];
+        let program: &[(u64, MMixInstruction)] = if self.instructions.is_empty() {
+            &halt
+        } else {
+            &self.instructions
+        };
+        let mut sorted_instructions: Vec<_> = program.iter().collect();
         sorted_instructions.sort_by_key(|(addr, _)| *addr);
 
         let mut blocks: Vec<&SpecialBlock> = self.special_blocks.iter().collect();
@@ -309,19 +334,6 @@ impl MmoGenerator {
         for text in &self.debug_strings {
             self.emit_debug_string(&mut mmo, text);
         }
-
-        // Find Main label or use first instruction address
-        let entry_point = self
-            .labels
-            .get("Main")
-            .or_else(|| {
-                self.instructions
-                    .iter()
-                    .find(|(addr, _)| *addr < 0x2000000000000000)
-                    .map(|(addr, _)| addr)
-            })
-            .copied()
-            .unwrap_or(0x100);
 
         self.emit_lop_post(&mut mmo, entry_point);
 
@@ -896,6 +908,29 @@ mod tests {
     fn preamble_is_version_one_with_a_zero_timestamp() {
         let mmo_data = MmoGenerator::new(Vec::new(), HashMap::new()).generate();
         assert_eq!(&mmo_data[0..8], &[0x98, 0x09, 0x01, 0x01, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn empty_program_object_is_one_zero_tetra_at_the_entry() {
+        let mut mmix = MMix::new();
+        let entry = MmoDecoder::new(MmoGenerator::new(Vec::new(), HashMap::new()).generate())
+            .load(&mut mmix)
+            .expect("well-formed object code");
+        assert_eq!(entry, 0x100);
+        let extent: Vec<(u64, u8)> = mmix.loaded_extent().collect();
+        assert_eq!(extent, vec![(0x100, 0), (0x101, 0), (0x102, 0), (0x103, 0)]);
+    }
+
+    #[test]
+    fn empty_program_object_halts_at_a_bare_main_label() {
+        let labels = HashMap::from([("Main".to_string(), 0x200)]);
+        let mut mmix = MMix::new();
+        let entry = MmoDecoder::new(MmoGenerator::new(Vec::new(), labels).generate())
+            .load(&mut mmix)
+            .expect("well-formed object code");
+        assert_eq!(entry, 0x200);
+        let extent: Vec<u64> = mmix.loaded_extent().map(|(addr, _)| addr).collect();
+        assert_eq!(extent, vec![0x200, 0x201, 0x202, 0x203]);
     }
 
     #[test]

@@ -1,3 +1,7 @@
+0.9.2 (unreleased)
+
+* `checksmix build` and `mmixasm` now write an object for a source with no instructions, holding one `TRAP 0,Halt,0` at its entry, where they used to fail with `no instructions to assemble`
+
 0.9.1 (2026-11-29)
 
 * **Breaking: `MMix::run_bounded` is gone; `MMix::run_until(budget, stop)` replaces it, and every instruction count now includes the halting instruction.** `run_until` runs until the machine halts, `budget` instructions have run, or `stop`, a closure over `&MMix` tested after each instruction, returns true; the new `Stop::Condition` reports the last. Migrate `run_bounded(n)` to `run_until(n, |_| false)`. A breakpoint or a new source line is now a condition, where each used to need its own loop around `execute_instruction`. `MMix::run`'s count, and `checksmix run`'s `Executed N instructions`, grow by one for a halted run; `--max-steps N` keeps its meaning, the halting instruction among the N. `mmixdb`'s `stepi`, `step`, `next` and `continue` run on `run_until`, and their behaviour is unchanged

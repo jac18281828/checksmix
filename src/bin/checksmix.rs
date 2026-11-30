@@ -262,10 +262,6 @@ fn cmd_build(files: &[PathBuf], output: Option<&Path>) {
         eprintln!("{}", e);
         process::exit(1);
     });
-    if asm.is_empty() {
-        eprintln!("error: no instructions to assemble");
-        process::exit(1);
-    }
     let object_code = asm.generate_object_code();
     let out_path = output
         .map(|p| p.to_path_buf())
