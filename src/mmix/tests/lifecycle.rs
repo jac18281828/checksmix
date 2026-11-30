@@ -1,4 +1,4 @@
-//! MMix construction, reset, run/run_bounded, and Stop.
+//! MMix construction, reset, run/run_until, and Stop.
 
 use super::*;
 
@@ -111,47 +111,116 @@ fn write_infinite_loop(mmix: &mut MMix, addr: u64) {
 }
 
 #[test]
-fn run_bounded_halts_normally_and_reports_the_count() {
+fn run_until_halts_normally_and_reports_the_count() {
     let mut mmix = MMix::new();
     mmix.write_tetra(0, 0xE7010000); // INCL $1, YZ=0
     mmix.write_tetra(4, 0xE7010203); // INCL $1, YZ=0x0203
     mmix.write_tetra(8, 0xE7010203); // INCL $1, YZ=0x0203
     mmix.write_tetra(12, 0xFF000000); // TRIP (halt)
 
-    let (count, stop) = mmix.run_bounded(100);
-    assert_eq!(count, 3);
+    let (count, stop) = mmix.run_until(100, |_| false);
+    assert_eq!(count, 4);
     assert_eq!(stop, Stop::Halted);
 }
 
+fn write_straight_line_then_halt(mmix: &mut MMix) {
+    for slot in 0..4u64 {
+        mmix.write_tetra(slot * 4, 0xE7010001);
+    }
+    mmix.write_tetra(16, 0xFF000000);
+}
+
 #[test]
-fn run_bounded_stops_at_the_budget_on_a_program_that_never_halts() {
+fn run_until_stops_where_the_condition_first_holds() {
+    let mut mmix = MMix::new();
+    write_straight_line_then_halt(&mut mmix);
+
+    let (count, stop) = mmix.run_until(100, |m| m.get_pc() == 8);
+    assert_eq!(count, 2);
+    assert_eq!(stop, Stop::Condition);
+    assert_eq!(mmix.get_pc(), 8);
+}
+
+#[test]
+fn run_until_tests_the_condition_after_an_instruction_never_before() {
+    let mut mmix = MMix::new();
+    write_straight_line_then_halt(&mut mmix);
+
+    let (count, stop) = mmix.run_until(100, |m| m.get_pc() == 0 || m.get_pc() == 8);
+    assert_eq!(count, 2);
+    assert_eq!(stop, Stop::Condition);
+    assert_eq!(mmix.get_pc(), 8);
+}
+
+#[test]
+fn run_until_reports_a_halt_without_consulting_the_condition() {
+    let mut mmix = MMix::new();
+    mmix.write_tetra(0, 0xFF000000);
+
+    let mut consulted = false;
+    let (count, stop) = mmix.run_until(100, |_| {
+        consulted = true;
+        true
+    });
+    assert_eq!(count, 1);
+    assert_eq!(stop, Stop::Halted);
+    assert!(!consulted);
+}
+
+#[test]
+fn run_until_with_a_zero_budget_runs_nothing() {
+    let mut mmix = MMix::new();
+    write_straight_line_then_halt(&mut mmix);
+
+    let (count, stop) = mmix.run_until(0, |_| true);
+    assert_eq!(count, 0);
+    assert_eq!(stop, Stop::BudgetExhausted);
+    assert_eq!(mmix.get_pc(), 0);
+    assert_eq!(mmix.get_register(1), 0);
+}
+
+#[test]
+fn run_counts_the_same_instructions_run_until_does() {
+    let mut by_run = MMix::new();
+    write_straight_line_then_halt(&mut by_run);
+    let mut by_run_until = MMix::new();
+    write_straight_line_then_halt(&mut by_run_until);
+
+    let (count, stop) = by_run_until.run_until(100, |_| false);
+    assert_eq!(stop, Stop::Halted);
+    assert_eq!(by_run.run(), count);
+    assert_eq!(by_run.get_pc(), by_run_until.get_pc());
+}
+
+#[test]
+fn run_until_stops_at_the_budget_on_a_program_that_never_halts() {
     let mut mmix = MMix::new();
     write_infinite_loop(&mut mmix, 0);
 
-    let (count, stop) = mmix.run_bounded(1_000);
+    let (count, stop) = mmix.run_until(1_000, |_| false);
     assert_eq!(count, 1_000);
     assert_eq!(stop, Stop::BudgetExhausted);
 }
 
 #[test]
-fn run_bounded_reports_nothing_to_the_host_when_the_budget_runs_out() {
+fn run_until_reports_nothing_to_the_host_when_the_budget_runs_out() {
     let (host, handle) = CaptureHost::new();
     let mut mmix = MMix::with_host(host);
     write_infinite_loop(&mut mmix, 0);
 
-    let (count, stop) = mmix.run_bounded(1_000);
+    let (count, stop) = mmix.run_until(1_000, |_| false);
     assert_eq!(count, 1_000);
     assert_eq!(stop, Stop::BudgetExhausted);
     assert!(handle.diagnostics().is_empty());
 }
 
 #[test]
-fn run_bounded_reports_only_the_halt_notice_when_the_program_halts() {
+fn run_until_reports_only_the_halt_notice_when_the_program_halts() {
     let (host, handle) = CaptureHost::new();
     let mut mmix = MMix::with_host(host);
     mmix.write_tetra(0, 0x00000000);
 
-    let (_, stop) = mmix.run_bounded(100);
+    let (_, stop) = mmix.run_until(100, |_| false);
     assert_eq!(stop, Stop::Halted);
     assert_eq!(
         handle.diagnostics(),

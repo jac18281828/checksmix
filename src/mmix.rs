@@ -340,35 +340,94 @@ impl MMix {
         self.exit_code
     }
 
-    /// Execute instructions starting from the current PC until a halt condition.
-    /// Returns the number of instructions executed.
+    /// Execute instructions starting from the current PC until the machine
+    /// halts. Returns the number of instructions executed, the halting
+    /// instruction included.
     pub fn run(&mut self) -> usize {
-        self.run_bounded(usize::MAX).0
+        debug!("Starting MMIX execution");
+        let mut count = 0;
+        loop {
+            count += 1;
+            if !self.execute_instruction() {
+                break;
+            }
+        }
+        debug!(instruction_count = count, "Execution completed");
+        count
     }
 
     /// Execute instructions starting from the current PC until the machine
-    /// halts or `budget` instructions have run, whichever comes first.
-    /// Returns the instruction count and which condition stopped it.
+    /// halts, `budget` instructions have run, or `stop` returns true.
+    /// Returns the instruction count and the [`Stop`] that ended the run.
     /// Reports nothing to the host itself; the instructions it runs report as
     /// they always do.
-    pub fn run_bounded(&mut self, budget: usize) -> (usize, Stop) {
+    ///
+    /// Each iteration in turn:
+    ///
+    /// 1. returns [`Stop::BudgetExhausted`] once `budget` instructions have
+    ///    run;
+    /// 2. executes one instruction and counts it;
+    /// 3. returns [`Stop::Halted`] if that instruction halted the machine,
+    ///    without calling `stop`;
+    /// 4. returns [`Stop::Condition`] if `stop` returns true for the machine
+    ///    the instruction left behind.
+    ///
+    /// The count includes the halting instruction. `stop` runs after an
+    /// instruction, never before, so a run that starts where `stop` already
+    /// holds executes one instruction first; resuming from a stop leaves the
+    /// instruction it sits on. A budget of zero runs nothing and returns
+    /// `(0, Stop::BudgetExhausted)`.
+    ///
+    /// A breakpoint loop that resumes whenever the budget runs out:
+    ///
+    /// ```
+    /// # use checksmix::{MMix, Stop};
+    /// # use std::collections::HashSet;
+    /// let mut mmix = MMix::new();
+    /// mmix.write_tetra(0, 0xE7010001);
+    /// mmix.write_tetra(4, 0xE7010001);
+    /// mmix.write_tetra(8, 0xE7010001);
+    /// mmix.write_tetra(12, 0xFF000000);
+    /// let breakpoints = HashSet::from([8u64]);
+    ///
+    /// let mut executed = 0;
+    /// let stop = loop {
+    ///     let (count, stop) = mmix.run_until(1_000, |m| breakpoints.contains(&m.get_pc()));
+    ///     executed += count;
+    ///     if stop != Stop::BudgetExhausted {
+    ///         break stop;
+    ///     }
+    /// };
+    /// assert_eq!(stop, Stop::Condition);
+    /// assert_eq!(mmix.get_pc(), 8);
+    /// assert_eq!(executed, 2);
+    /// ```
+    pub fn run_until(
+        &mut self,
+        budget: usize,
+        mut stop: impl FnMut(&MMix) -> bool,
+    ) -> (usize, Stop) {
         debug!("Starting MMIX execution");
         let mut count = 0;
-        let stop = loop {
+        let reason = loop {
             if count >= budget {
                 break Stop::BudgetExhausted;
             }
-            if !self.execute_instruction() {
+            let running = self.execute_instruction();
+            count += 1;
+            if !running {
                 break Stop::Halted;
             }
-            count += 1;
+            if stop(self) {
+                break Stop::Condition;
+            }
         };
         debug!(instruction_count = count, "Execution completed");
-        (count, stop)
+        (count, reason)
     }
 }
 
-/// Why [`MMix::run_bounded`] stopped.
+/// Why [`MMix::run_until`] stopped.
 ///
 /// More variants may be added in future releases, so downstream matches
 /// must carry a wildcard arm.
@@ -383,9 +442,13 @@ pub enum Stop {
     /// everything else.
     Halted,
     /// The instruction budget ran out before the machine halted. The
-    /// machine is unchanged; resuming from here is calling the same
-    /// bounded-run method again.
+    /// machine is unchanged; resuming from here is calling
+    /// [`MMix::run_until`] again.
     BudgetExhausted,
+    /// The caller's condition held after an instruction ran. The machine
+    /// stands where that instruction left it; resuming from here is calling
+    /// [`MMix::run_until`] again.
+    Condition,
 }
 
 #[cfg(test)]

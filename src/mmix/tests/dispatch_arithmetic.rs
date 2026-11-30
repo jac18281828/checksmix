@@ -79,7 +79,7 @@ fn test_run_multiple_incl() {
     mmix.write_tetra(12, 0xFF000000); // TRIP (halt)
 
     let count = mmix.run();
-    assert_eq!(count, 3);
+    assert_eq!(count, 4);
     assert_eq!(mmix.get_register(1), 0x0203 * 2); // 0 + 0x0203 + 0x0203
     assert_eq!(mmix.get_pc(), 12);
 }

@@ -314,10 +314,10 @@ fn run_program(
         }
         let depth = mmix.get_special(SpecialReg::RO).wrapping_sub(ro0) / 8;
         peak_stack_octas = peak_stack_octas.max(depth);
+        instructions += 1;
         if !continued {
             break capture.borrow().halted;
         }
-        instructions += 1;
     };
 
     let diagnostics = capture.borrow().diagnostics.clone();

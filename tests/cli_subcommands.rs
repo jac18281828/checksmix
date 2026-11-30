@@ -767,6 +767,36 @@ fn run_halt_with_255_is_unchanged_by_a_budget_it_does_not_need() {
 }
 
 #[test]
+fn run_max_steps_equal_to_the_printed_count_lets_the_program_halt() {
+    let program = fixture("halt_with_255.mms");
+    let unbounded = hermetic_output(checksmix().args(["run"]).arg(&program));
+    let stdout = String::from_utf8_lossy(&unbounded.stdout);
+    let count: usize = stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("Executed ")?.strip_suffix(" instructions"))
+        .expect("an Executed line")
+        .parse()
+        .expect("a decimal count");
+    assert!(count > 1, "the program must run past one instruction");
+
+    let exact = hermetic_output(
+        checksmix()
+            .args(["run", "--max-steps", &count.to_string()])
+            .arg(&program),
+    );
+    assert_eq!(exact.stdout, unbounded.stdout);
+    assert_eq!(exact.stderr, unbounded.stderr);
+    assert_eq!(exact.status.code(), unbounded.status.code());
+
+    let short = hermetic_output(
+        checksmix()
+            .args(["run", "--max-steps", &(count - 1).to_string()])
+            .arg(&program),
+    );
+    assert_eq!(short.status.code(), Some(124));
+}
+
+#[test]
 fn run_max_steps_one_stops_before_the_halt_trap_executes() {
     let out = hermetic_output(
         checksmix()

@@ -874,7 +874,7 @@ Nested\tSET\t$0,42
     write_image(&mut mmix, &asm);
     mmix.set_pc(entry_point(&asm));
 
-    let (_, stop) = mmix.run_bounded(10_000);
+    let (_, stop) = mmix.run_until(10_000, |_| false);
     assert_eq!(stop, Stop::Halted);
 
     let stdout = String::from_utf8(handle.stdout()).expect("valid utf8");
@@ -925,7 +925,7 @@ fn test_debug_at_rg_255_prints_and_continues() {
     write_image(&mut mmix, &asm);
     mmix.set_pc(entry_point(&asm));
 
-    let (_, stop) = mmix.run_bounded(100);
+    let (_, stop) = mmix.run_until(100, |_| false);
     assert_eq!(stop, Stop::Halted);
     assert_eq!(handle.stdout(), b"reachable\n");
     assert_eq!(mmix.get_special(SpecialReg::RG), 255);
@@ -935,7 +935,7 @@ fn test_debug_at_rg_255_prints_and_continues() {
 /// `budget` instructions, and returns the machine, the run's outcome,
 /// and captured stdout. Shared by the `debug`-expansion regression
 /// tests below.
-fn assemble_and_run_bounded(source: &str, budget: usize) -> (MMix, Stop, String) {
+fn assemble_and_run_until(source: &str, budget: usize) -> (MMix, Stop, String) {
     use crate::debugger::{entry_point, write_image};
     use crate::mmixal::MMixAssembler;
 
@@ -946,7 +946,7 @@ fn assemble_and_run_bounded(source: &str, budget: usize) -> (MMix, Stop, String)
     let mut mmix = MMix::with_host(host);
     write_image(&mut mmix, &asm);
     mmix.set_pc(entry_point(&asm));
-    let (_, stop) = mmix.run_bounded(budget);
+    let (_, stop) = mmix.run_until(budget, |_| false);
 
     let stdout = String::from_utf8(handle.stdout()).expect("valid utf8");
     (mmix, stop, stdout)
@@ -959,7 +959,7 @@ fn assemble_and_run_bounded(source: &str, budget: usize) -> (MMix, Stop, String)
 #[test]
 fn test_debug_directive_followed_by_a_blank_line_at_eof() {
     let source = "\tLOC\t#100\nMain\tdebug \"hi\"\n\n";
-    let (_, stop, stdout) = assemble_and_run_bounded(source, 1_000);
+    let (_, stop, stdout) = assemble_and_run_until(source, 1_000);
     assert_eq!(stop, Stop::Halted, "must not loop, got {stdout:?}");
     assert_eq!(stdout, "hi\n");
 }
@@ -968,7 +968,7 @@ fn test_debug_directive_followed_by_a_blank_line_at_eof() {
 #[test]
 fn test_debug_directive_followed_by_a_comment_line_at_eof() {
     let source = "\tLOC\t#100\nMain\tdebug \"hi\"\n% nothing else follows\n";
-    let (_, stop, stdout) = assemble_and_run_bounded(source, 1_000);
+    let (_, stop, stdout) = assemble_and_run_until(source, 1_000);
     assert_eq!(stop, Stop::Halted, "must not loop, got {stdout:?}");
     assert_eq!(stdout, "hi\n");
 }
@@ -978,7 +978,7 @@ fn test_debug_directive_followed_by_a_comment_line_at_eof() {
 #[test]
 fn test_debug_directive_as_the_last_statement() {
     let source = "\tLOC\t#100\nMain\tdebug \"hi\"\n";
-    let (_, stop, stdout) = assemble_and_run_bounded(source, 1_000);
+    let (_, stop, stdout) = assemble_and_run_until(source, 1_000);
     assert_eq!(stop, Stop::Halted, "must not loop, got {stdout:?}");
     assert_eq!(stdout, "hi\n");
 }
@@ -996,7 +996,7 @@ Ret2\tIS\t#10C
 \tSET\t$2,Ret2
 \tTRAP\t0,Halt,0
 ";
-    let (mmix, stop, stdout) = assemble_and_run_bounded(source, 1_000);
+    let (mmix, stop, stdout) = assemble_and_run_until(source, 1_000);
     assert_eq!(stop, Stop::Halted);
     assert_eq!(stdout, "hi\n");
     assert_eq!(mmix.get_register(1), 7);
@@ -1015,7 +1015,7 @@ Foo\tGREG\t@
 \tSET\t$1,Foo
 \tTRAP\t0,Halt,0
 ";
-    let (mmix, stop, stdout) = assemble_and_run_bounded(source, 1_000);
+    let (mmix, stop, stdout) = assemble_and_run_until(source, 1_000);
     assert_eq!(stop, Stop::Halted);
     assert_eq!(stdout, "hi\n");
     assert_eq!(mmix.get_register(1), 42, "Foo must still hold 42");
@@ -1031,7 +1031,7 @@ Done
 \tSET\t$1,7
 \tTRAP\t0,Halt,0
 ";
-    let (mmix, stop, stdout) = assemble_and_run_bounded(source, 1_000);
+    let (mmix, stop, stdout) = assemble_and_run_until(source, 1_000);
     assert_eq!(stop, Stop::Halted);
     assert_eq!(stdout, "hi\n");
     assert_eq!(mmix.get_register(1), 7);
@@ -1047,7 +1047,7 @@ Main\tdebug\t\"hi\"
 \tSET\t$1,7
 \tTRAP\t0,Halt,0
 ";
-    let (mmix, stop, stdout) = assemble_and_run_bounded(source, 1_000);
+    let (mmix, stop, stdout) = assemble_and_run_until(source, 1_000);
     assert_eq!(stop, Stop::Halted);
     assert_eq!(stdout, "hi\n");
     assert_eq!(mmix.get_register(1), 7);
@@ -1058,7 +1058,7 @@ Main\tdebug\t\"hi\"
 #[test]
 fn test_debug_directive_writes_non_ascii_text_as_utf8_bytes() {
     let source = "\tLOC\t#100\nMain\tdebug\t\"€\"\n\tTRAP\t0,Halt,0\n";
-    let (_, stop, stdout) = assemble_and_run_bounded(source, 1_000);
+    let (_, stop, stdout) = assemble_and_run_until(source, 1_000);
     assert_eq!(stop, Stop::Halted);
     assert_eq!(stdout.as_bytes(), [0xE2, 0x82, 0xAC, b'\n']);
 }
@@ -1124,7 +1124,7 @@ fn test_two_translation_units_each_print_their_own_debug_string() {
     let mut mmix = MMix::with_host(host);
     write_image(&mut mmix, &asm);
     mmix.set_pc(entry_point(&asm));
-    let (_, stop) = mmix.run_bounded(1_000);
+    let (_, stop) = mmix.run_until(1_000, |_| false);
 
     // Wrong K assignment across units would print "from a" twice.
     assert_eq!(stop, Stop::Halted);
@@ -1154,7 +1154,7 @@ fn test_debug_string_survives_the_mmo_round_trip() {
     mmix.set_debug_strings(decoder.debug_strings());
     mmix.set_pc(entry);
 
-    let (_, stop) = mmix.run_bounded(1_000);
+    let (_, stop) = mmix.run_until(1_000, |_| false);
     assert_eq!(stop, Stop::Halted);
     assert_eq!(handle.stdout(), b"roundtrip\n");
 
@@ -1163,7 +1163,7 @@ fn test_debug_string_survives_the_mmo_round_trip() {
     let mut mmix2 = MMix::with_host(host2);
     write_image(&mut mmix2, &asm);
     mmix2.set_pc(entry_point(&asm));
-    mmix2.run_bounded(1_000);
+    mmix2.run_until(1_000, |_| false);
     assert_eq!(handle.stdout(), handle2.stdout());
 }
 
@@ -1197,7 +1197,7 @@ Main    TRIP    0,0,0
     let entry = decoder.load(&mut mmix).expect("well-formed object code");
     mmix.set_pc(entry);
 
-    let (_, stop) = mmix.run_bounded(1_000);
+    let (_, stop) = mmix.run_until(1_000, |_| false);
     assert_eq!(stop, Stop::Halted);
     assert_eq!(mmix.get_register(9), 42, "the TRIP handler at #00 must run");
     assert_eq!(mmix.get_register(10), 7, "RESUME must return to Main");

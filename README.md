@@ -158,7 +158,7 @@ Memory: 145 bytes used
 The first leap year after 2026 is 2028
 HALT trap at PC=0x0000000000000164, exit code=0
 
-Executed 91 instructions
+Executed 92 instructions
 
 === Final Machine State ===
 MMIX Computer State:

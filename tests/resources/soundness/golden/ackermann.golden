@@ -1,7 +1,7 @@
-checksmix 0.3.14 2026-09-25
-sha256 aba849505daf9e2986da10fb1d02ccecb98392e66bb9a3d4c0eb60c3e6ec770f
+checksmix 0.9.1 2026-11-30
+sha256 51d0657a25392aa2ec568ae307bde34220242a4b2c58c51a9a4e142b2149cbe4
 exit 0
-instructions 591158
+instructions 591159
 peak-stack-octas 1037
 stdout 273
 A(0,0) = 1

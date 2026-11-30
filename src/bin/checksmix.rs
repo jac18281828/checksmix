@@ -227,7 +227,7 @@ fn cmd_build(files: &[PathBuf], output: Option<&Path>) {
 /// the final state without "Execution completed." and exits 124.
 fn finish_run(mmix: &mut MMix, value_format: ValueFormat, max_steps: Option<NonZeroUsize>) -> ! {
     let (count, stop) = match max_steps {
-        Some(budget) => mmix.run_bounded(budget.get()),
+        Some(budget) => mmix.run_until(budget.get(), |_| false),
         None => (mmix.run(), Stop::Halted),
     };
     outln!();
@@ -257,7 +257,9 @@ fn finish_run(mmix: &mut MMix, value_format: ValueFormat, max_steps: Option<NonZ
             );
             process::exit(124);
         }
-        _ => unreachable!("run_bounded stops only by halting or exhausting its budget"),
+        _ => unreachable!(
+            "run_until stops only by halting or exhausting its budget when its condition is never true"
+        ),
     }
 }
 

@@ -8,7 +8,7 @@
 //! `Debugger::execute`, and prints the result.
 
 use crate::encode::encode_instruction_bytes;
-use crate::mmix::{Host, MMix, SpecialReg, ValueFormat};
+use crate::mmix::{Host, MMix, SpecialReg, Stop, ValueFormat};
 use crate::mmixal::{MMixAssembler, SymbolType};
 use crate::mmo::derive_rg;
 use std::collections::BTreeSet;
@@ -414,8 +414,8 @@ impl Debugger {
         if let Some(refusal) = self.refuse_when_exited() {
             return refusal;
         }
-        let running = self.mmix.execute_instruction();
-        self.report_stop(!running, false)
+        let (_, stop) = self.mmix.run_until(1, |_| true);
+        self.report_stop(stop)
     }
 
     /// `step`: run until the PC reaches an address on a different source
@@ -427,24 +427,11 @@ impl Debugger {
             return refusal;
         }
         let origin = self.origin_line();
-        let mut halted = false;
-        let mut budget_exhausted = false;
-        let mut steps = 0usize;
-        loop {
-            if steps >= STEP_BUDGET {
-                budget_exhausted = true;
-                break;
-            }
-            if !self.mmix.execute_instruction() {
-                halted = true;
-                break;
-            }
-            steps += 1;
-            if self.at_breakpoint() || self.reached_new_line(&origin) {
-                break;
-            }
-        }
-        self.report_stop(halted, budget_exhausted)
+        let (_, stop) = self.mmix.run_until(STEP_BUDGET, |mmix| {
+            holds_breakpoint(&self.breakpoints, mmix.get_pc())
+                || reached_new_line(&self.assembler, mmix.get_pc(), &origin)
+        });
+        self.report_stop(stop)
     }
 
     /// `next`: like `step`, but stepping over calls. The new line only
@@ -459,27 +446,12 @@ impl Debugger {
         }
         let origin = self.origin_line();
         let depth = self.mmix.call_depth();
-        let mut halted = false;
-        let mut budget_exhausted = false;
-        let mut steps = 0usize;
-        loop {
-            if steps >= STEP_BUDGET {
-                budget_exhausted = true;
-                break;
-            }
-            if !self.mmix.execute_instruction() {
-                halted = true;
-                break;
-            }
-            steps += 1;
-            if self.at_breakpoint() {
-                break;
-            }
-            if self.mmix.call_depth() <= depth && self.reached_new_line(&origin) {
-                break;
-            }
-        }
-        self.report_stop(halted, budget_exhausted)
+        let (_, stop) = self.mmix.run_until(STEP_BUDGET, |mmix| {
+            holds_breakpoint(&self.breakpoints, mmix.get_pc())
+                || (mmix.call_depth() <= depth
+                    && reached_new_line(&self.assembler, mmix.get_pc(), &origin))
+        });
+        self.report_stop(stop)
     }
 
     /// The source line the PC sits on, owned so a stepping loop can keep it
@@ -490,19 +462,6 @@ impl Debugger {
             .map(|loc| (loc.file.clone(), loc.line))
     }
 
-    /// Whether the PC has reached a source line other than `origin`. An
-    /// address with no source location answers false: it is inside no line,
-    /// so it is not a new one.
-    fn reached_new_line(&self, origin: &Option<(String, usize)>) -> bool {
-        let Some(loc) = self.assembler.source_loc(self.mmix.get_pc()) else {
-            return false;
-        };
-        match origin {
-            Some((file, line)) => loc.line != *line || loc.file != *file,
-            None => true,
-        }
-    }
-
     /// `continue`: single-step from the current PC until the PC's tetra
     /// holds a breakpoint, the program halts, or `STEP_BUDGET` is reached (a
     /// program that never halts can't hang this).
@@ -510,24 +469,10 @@ impl Debugger {
         if let Some(refusal) = self.refuse_when_exited() {
             return refusal;
         }
-        let mut halted = false;
-        let mut budget_exhausted = false;
-        let mut steps = 0usize;
-        loop {
-            if steps >= STEP_BUDGET {
-                budget_exhausted = true;
-                break;
-            }
-            if !self.mmix.execute_instruction() {
-                halted = true;
-                break;
-            }
-            steps += 1;
-            if self.at_breakpoint() {
-                break;
-            }
-        }
-        self.report_stop(halted, budget_exhausted)
+        let (_, stop) = self.mmix.run_until(STEP_BUDGET, |mmix| {
+            holds_breakpoint(&self.breakpoints, mmix.get_pc())
+        });
+        self.report_stop(stop)
     }
 
     /// `run`/reset: reset the machine to the freshly-loaded image, stop
@@ -587,7 +532,7 @@ impl Debugger {
 
     /// Whether the PC's tetra holds a breakpoint.
     fn at_breakpoint(&self) -> bool {
-        self.breakpoints.contains(&Self::tetra(self.mmix.get_pc()))
+        holds_breakpoint(&self.breakpoints, self.mmix.get_pc())
     }
 
     fn do_delete(&mut self, arg: Option<String>) -> String {
@@ -822,10 +767,11 @@ impl Debugger {
     /// Appending rather than replacing keeps `report`'s shape intact for
     /// every other stop reason. Records a halt, which is what makes the
     /// next resume refuse.
-    fn report_stop(&mut self, halted: bool, budget_exhausted: bool) -> Vec<String> {
+    fn report_stop(&mut self, stop: Stop) -> Vec<String> {
+        let halted = stop == Stop::Halted;
         self.exited |= halted;
         let mut lines = self.report(halted);
-        if budget_exhausted {
+        if stop == Stop::BudgetExhausted {
             lines.push("still running (step budget exhausted)".to_string());
         }
         lines
@@ -887,6 +833,24 @@ quit          q, quit, exit                    Exit the debugger.
 Blank input repeats the last command. Once the program has exited, step,
 stepi, next and continue are refused; run restarts it.";
         HELP_TEXT.lines().map(str::to_string).collect()
+    }
+}
+
+/// Whether the tetra holding `pc` is in `breakpoints`.
+fn holds_breakpoint(breakpoints: &BTreeSet<u64>, pc: u64) -> bool {
+    breakpoints.contains(&Debugger::tetra(pc))
+}
+
+/// Whether `pc` has reached a source line other than `origin`. An address
+/// with no source location answers false: it is inside no line, so it is not
+/// a new one.
+fn reached_new_line(assembler: &MMixAssembler, pc: u64, origin: &Option<(String, usize)>) -> bool {
+    let Some(loc) = assembler.source_loc(pc) else {
+        return false;
+    };
+    match origin {
+        Some((file, line)) => loc.line != *line || loc.file != *file,
+        None => true,
     }
 }
 
