@@ -1,4 +1,4 @@
-0.9.2 (unreleased)
+0.9.2 (2026-11-30)
 
 * `checksmix build` and `mmixasm` now write an object for a source with no instructions, holding one `TRAP 0,Halt,0` at its entry, where they used to fail with `no instructions to assemble`
 * A `debug` string holding a double quote now reports `syntax error: a debug string cannot contain a double quote`, where it reported `unknown operation`
