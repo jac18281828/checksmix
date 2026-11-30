@@ -92,6 +92,11 @@ impl GuestInput {
 /// `rustyline` owns for debugger commands; with `--stdin` it serves
 /// `input`'s bytes instead, and without it a guest `StdIn` read fails, as it
 /// does under the default `Host::read`.
+///
+/// A guest write to handle 1 that fails with `BrokenPipe`, and a `flush`
+/// that finds stdout's reader gone, end the process quietly with status 141
+/// through `stdout_failed`: the reader that left asked for the program to
+/// stop. Any other failed write reaches the guest.
 struct DebuggerHost {
     stdio: StdHost,
     input: Option<Rc<RefCell<GuestInput>>>,
@@ -99,7 +104,14 @@ struct DebuggerHost {
 
 impl Host for DebuggerHost {
     fn write(&mut self, fd: u8, bytes: &[u8]) -> io::Result<()> {
-        self.stdio.write(fd, bytes)
+        let result = self.stdio.write(fd, bytes);
+        if let Err(err) = &result
+            && fd == 1
+            && err.kind() == io::ErrorKind::BrokenPipe
+        {
+            stdout_failed(err);
+        }
+        result
     }
 
     fn read(&mut self, fd: u8, buf: &mut [u8]) -> io::Result<usize> {
@@ -110,7 +122,11 @@ impl Host for DebuggerHost {
     }
 
     fn flush(&mut self) {
-        self.stdio.flush()
+        if let Err(err) = io::stdout().flush()
+            && err.kind() == io::ErrorKind::BrokenPipe
+        {
+            stdout_failed(&err);
+        }
     }
 
     fn now_micros(&mut self) -> u64 {

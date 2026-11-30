@@ -1074,23 +1074,16 @@ mod broken_pipe {
         assert!(!stderr.contains("failed printing"), "stderr: {stderr}");
     }
 
-    #[test]
-    fn run_exits_141_when_the_reader_leaves_mid_output() {
-        let mut child = checksmix()
-            .args(["run"])
-            .arg(fixture("flood_stdout.mms"))
-            .env_remove("RUST_LOG")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let stderr_reader = drain(child.stderr.take().unwrap());
+    fn assert_stopped_in_silence(status: ExitStatus, stderr: &[u8]) {
+        assert_quiet_broken_pipe_exit(status, stderr);
+        assert!(
+            stderr.is_empty(),
+            "the program ran on after the reader left; stderr: {}",
+            String::from_utf8_lossy(stderr)
+        );
+    }
 
-        // Read up to the guest's own first line, then leave. The 2 MiB
-        // `Fwrite` behind it cannot fit the pipe, so it is still writing
-        // when the read end closes, and the next write the binary makes
-        // itself is `finish_run`'s.
+    fn leave_after_first_line(child: &mut Child) {
         let mut stdout = child.stdout.take().unwrap();
         let mut seen = Vec::new();
         let mut chunk = [0u8; 4096];
@@ -1099,10 +1092,72 @@ mod broken_pipe {
             assert_ne!(n, 0, "stdout ended before the guest's first line");
             seen.extend_from_slice(&chunk[..n]);
         }
-        drop(stdout);
+    }
+
+    fn assert_flood_stops_when_the_reader_leaves(mut child: Child) {
+        let stderr_reader = drain(child.stderr.take().unwrap());
+        leave_after_first_line(&mut child);
 
         let status = wait_within(&mut child, STDIN_TIMEOUT);
-        assert_quiet_broken_pipe_exit(status, &stderr_reader.join().unwrap());
+        assert_stopped_in_silence(status, &stderr_reader.join().unwrap());
+    }
+
+    #[test]
+    fn run_stops_the_program_when_the_reader_leaves_mid_output() {
+        let child = checksmix()
+            .args(["run"])
+            .arg(fixture("flood_stdout.mms"))
+            .env_remove("RUST_LOG")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        assert_flood_stops_when_the_reader_leaves(child);
+    }
+
+    #[test]
+    fn mmixdb_stops_the_program_when_the_reader_leaves_mid_output() {
+        let mut child = mmixdb()
+            .arg(fixture("flood_stdout.mms"))
+            .env_remove("RUST_LOG")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut commands = child.stdin.take().unwrap();
+        commands.write_all(b"run\n").unwrap();
+        assert_flood_stops_when_the_reader_leaves(child);
+    }
+
+    #[test]
+    fn run_stops_a_mmo_program_when_the_reader_leaves_mid_output() {
+        let tmp_mmo = std::env::temp_dir().join(format!(
+            "checksmix_test_flood_stdout_{}.mmo",
+            std::process::id()
+        ));
+        let build_status = checksmix()
+            .args(["build", "-o"])
+            .arg(&tmp_mmo)
+            .arg(fixture("flood_stdout.mms"))
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(build_status.success());
+
+        let child = checksmix()
+            .args(["run"])
+            .arg(&tmp_mmo)
+            .env_remove("RUST_LOG")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        assert_flood_stops_when_the_reader_leaves(child);
+
+        let _ = std::fs::remove_file(&tmp_mmo);
     }
 
     #[test]

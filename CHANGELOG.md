@@ -2,6 +2,10 @@
 
 * **Breaking: `MMix::run_bounded` is gone; `MMix::run_until(budget, stop)` replaces it, and every instruction count now includes the halting instruction.** `run_until` runs until the machine halts, `budget` instructions have run, or `stop`, a closure over `&MMix` tested after each instruction, returns true; the new `Stop::Condition` reports the last. Migrate `run_bounded(n)` to `run_until(n, |_| false)`. A breakpoint or a new source line is now a condition, where each used to need its own loop around `execute_instruction`. `MMix::run`'s count, and `checksmix run`'s `Executed N instructions`, grow by one for a halted run; `--max-steps N` keeps its meaning, the halting instruction among the N. `mmixdb`'s `stepi`, `step`, `next` and `continue` run on `run_until`, and their behaviour is unchanged
 
+* `checksmix run` and `mmixdb` stop the program and exit 141 at its first write to standard output after the reader has gone, where the program used to run on to its halt. Stderr stays empty: no `HALT trap at …` notice and no per-write diagnostic follow
+
+* The `debug` trap sends no diagnostic to `Host::diagnostic` for a write that fails with `ErrorKind::BrokenPipe`; any other failed write still sends `debug: write to handle 1 failed: …`
+
 0.9.0 (2026-11-29)
 
 * **Breaking: `MMix::run_bounded`, and so `MMix::run`, no longer sends an end-of-run line to `Host::diagnostic`.** A `Host` no longer receives `Execution stopped at PC=… after N instructions` or `Execution paused at PC=… after N instructions (budget exhausted)`; the returned count and `Stop`, and `get_pc()`, hold the same facts. `checksmix run` no longer prints `Execution stopped …` on stderr, nor `Execution paused … (budget exhausted)` under `--max-steps`

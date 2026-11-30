@@ -54,6 +54,27 @@ impl Host for FailsEveryWrite {
     fn diagnostic(&mut self, _msg: &str) {}
 }
 
+/// A `Host` whose every `write` fails with `kind`, recording each
+/// diagnostic it receives.
+struct FailsEveryWriteWith {
+    kind: std::io::ErrorKind,
+    diagnostics: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+}
+
+impl Host for FailsEveryWriteWith {
+    fn write(&mut self, _fd: u8, _bytes: &[u8]) -> std::io::Result<()> {
+        Err(std::io::Error::from(self.kind))
+    }
+
+    fn now_micros(&mut self) -> u64 {
+        0
+    }
+
+    fn diagnostic(&mut self, msg: &str) {
+        self.diagnostics.borrow_mut().push(msg.to_string());
+    }
+}
+
 /// `len` bytes of a pattern that repeats every 251, so a dropped, repeated
 /// or reordered chunk changes the stream.
 fn patterned(len: usize) -> Vec<u8> {
@@ -1090,6 +1111,49 @@ fn test_debug_trap_writes_text_and_a_newline_touching_no_register() {
             "$#{reg} must survive debug untouched"
         );
     }
+}
+
+/// A `debug` write that fails with `BrokenPipe` reports no diagnostic: the
+/// reader that left asked for the silence.
+#[test]
+fn test_debug_trap_write_finding_the_reader_gone_reports_nothing() {
+    let diagnostics = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut mmix = MMix::with_host(FailsEveryWriteWith {
+        kind: std::io::ErrorKind::BrokenPipe,
+        diagnostics: diagnostics.clone(),
+    });
+    mmix.set_debug_strings(vec![b"hello".to_vec()]);
+
+    mmix.write_tetra(0, 0x00008200);
+    assert!(mmix.execute_instruction());
+
+    assert_eq!(mmix.get_pc(), 4);
+    assert!(diagnostics.borrow().is_empty());
+}
+
+/// A `debug` write that fails any other way still reports one diagnostic,
+/// naming the error.
+#[test]
+fn test_debug_trap_write_failing_otherwise_still_reports() {
+    let diagnostics = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let kind = std::io::ErrorKind::PermissionDenied;
+    let mut mmix = MMix::with_host(FailsEveryWriteWith {
+        kind,
+        diagnostics: diagnostics.clone(),
+    });
+    mmix.set_debug_strings(vec![b"hello".to_vec()]);
+
+    mmix.write_tetra(0, 0x00008200);
+    assert!(mmix.execute_instruction());
+
+    assert_eq!(mmix.get_pc(), 4);
+    assert_eq!(
+        *diagnostics.borrow(),
+        vec![format!(
+            "debug: write to handle 1 failed: {}",
+            std::io::Error::from(kind)
+        )]
+    );
 }
 
 /// A `K` past the table's end prints nothing, reports a diagnostic, and

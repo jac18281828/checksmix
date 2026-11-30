@@ -806,13 +806,17 @@ impl MMix {
     /// "text"` directive. `Z` indexes the table `set_debug_strings`
     /// installed; writes that string and a newline to handle 1 through
     /// `Host::write`. Changes no register, `$255` included. An index past
-    /// the table's end reports a diagnostic and continues.
+    /// the table's end reports a diagnostic and continues, as does a write
+    /// that fails; a write that fails with `ErrorKind::BrokenPipe` reports
+    /// nothing, since the reader that left asked for the silence.
     fn handle_debug(&mut self, index: u8) -> bool {
         match self.debug_strings.get(index as usize) {
             Some(text) => {
                 let mut bytes = text.clone();
                 bytes.push(b'\n');
-                if let Err(err) = self.host.write(1, &bytes) {
+                if let Err(err) = self.host.write(1, &bytes)
+                    && err.kind() != std::io::ErrorKind::BrokenPipe
+                {
                     self.host
                         .diagnostic(&format!("debug: write to handle 1 failed: {err}"));
                 }

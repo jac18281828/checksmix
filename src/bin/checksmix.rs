@@ -1,5 +1,6 @@
 use checksmix::{
-    MMix, MMixAssembler, MmoDecoder, Stop, ValueFormat, entry_point, start_program, write_image,
+    Host, MMix, MMixAssembler, MmoDecoder, StdHost, Stop, TrapCode, ValueFormat, entry_point,
+    start_program, write_image,
 };
 use clap::{Parser, Subcommand};
 use std::fs;
@@ -22,6 +23,60 @@ fn stdout_failed(err: &io::Error) -> ! {
     }
     eprintln!("error writing to stdout: {err}");
     process::exit(1);
+}
+
+/// The `Host` behind `checksmix run`: every process-level effect goes to
+/// `StdHost`, except that the process ends quietly with status 141, through
+/// `stdout_failed`, once a write to handle 1 fails with `BrokenPipe` or a
+/// `flush` finds stdout's reader gone. The reader that left asked for the
+/// program to stop. Any other failed write reaches the program.
+struct ProcessHost {
+    stdio: StdHost,
+}
+
+impl ProcessHost {
+    fn new() -> Self {
+        Self {
+            stdio: StdHost::new(),
+        }
+    }
+}
+
+impl Host for ProcessHost {
+    fn write(&mut self, fd: u8, bytes: &[u8]) -> io::Result<()> {
+        let result = self.stdio.write(fd, bytes);
+        if let Err(err) = &result
+            && fd == 1
+            && err.kind() == io::ErrorKind::BrokenPipe
+        {
+            stdout_failed(err);
+        }
+        result
+    }
+
+    fn read(&mut self, fd: u8, buf: &mut [u8]) -> io::Result<usize> {
+        self.stdio.read(fd, buf)
+    }
+
+    fn flush(&mut self) {
+        if let Err(err) = io::stdout().flush()
+            && err.kind() == io::ErrorKind::BrokenPipe
+        {
+            stdout_failed(&err);
+        }
+    }
+
+    fn now_micros(&mut self) -> u64 {
+        self.stdio.now_micros()
+    }
+
+    fn diagnostic(&mut self, msg: &str) {
+        self.stdio.diagnostic(msg)
+    }
+
+    fn trap(&mut self, code: TrapCode, arg: u8, arg255: u64, result255: u64) {
+        self.stdio.trap(code, arg, arg255, result255)
+    }
 }
 
 macro_rules! outln {
@@ -284,7 +339,7 @@ fn run_mms(filenames: &[String], value_format: ValueFormat, max_steps: Option<No
     outln!("Assembly parsed successfully");
     outln!();
 
-    let mut mmix = MMix::new();
+    let mut mmix = MMix::with_host(ProcessHost::new());
 
     write_image(&mut mmix, &assembler);
     start_program(&mut mmix, entry_point(&assembler));
@@ -307,7 +362,7 @@ fn run_mmo(filename: &str, value_format: ValueFormat, max_steps: Option<NonZeroU
     outln!("=== Loading program from: {} ===", filename);
     outln!();
 
-    let mut mmix = MMix::new();
+    let mut mmix = MMix::with_host(ProcessHost::new());
 
     let decoder = MmoDecoder::new(data);
     let entry = decoder.load(&mut mmix).unwrap_or_else(|err| {
