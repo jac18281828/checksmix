@@ -28,12 +28,37 @@ cargo test --no-default-features
 The `cargo run` line prints `All tests passed!` and exits 0. Green on all of
 them, and green in CI.
 
-`tests/soundness.rs` runs whole programs and checks each two ways: a known
-answer, worked out without running `checksmix`, and a golden state dump
-under `tests/resources/soundness/golden/`. A red golden with a green known
-answer means the machine state moved.
-`CHECKSMIX_REWRITE_GOLDEN=1 cargo test --test soundness` retakes the goldens
-— run it only when that change is intended.
+### Adding a golden test
+
+`tests/golden.rs` runs every folder under `tests/golden/` as a whole program
+and holds no test data, so a new test is a new folder and no Rust:
+
+```
+tests/golden/<name>/
+    program.mms   the program
+    EXPECT        what its run must do
+    INPUT         its stdin, byte for byte (optional)
+    snapshot      the recorded final machine (optional)
+```
+
+`EXPECT` holds one rule per line, with `#` comments and blank lines ignored:
+`exit N` (the exit code is `N`; without one the run must exit 0), `contains
+TEXT` (stdout contains `TEXT`) and `line TEXT` (some stdout line equals
+`TEXT`). Start it with `#` comments citing where the answer comes from, worked
+out without running `checksmix`: a closed form, a published digest, a standard
+reference. Write the program yourself. Never transcribe one of Knuth's MMIX
+programs. Rules that name every stdout line pin each line; the `snapshot`
+pins their order and exact bytes, and a red snapshot with green rules means
+the machine state moved. Any other file in the folder fails the run.
+
+```sh
+cargo test --test golden
+CHECKSMIX_REWRITE_GOLDEN=1 cargo test --test golden
+```
+
+The first runs every folder; `CHECKSMIX_GOLDEN=<name>` runs one. The second
+writes the `snapshot` of every folder whose rules pass, so run it to create a
+snapshot, and to retake one only when the change is intended.
 
 ## Tests
 
@@ -57,7 +82,7 @@ cargo install cargo-fuzz
 ```
 
 Then, from the repo root, seed each target's corpus from the repo's own
-example and soundness programs -- split into pieces of at most 4 KB, since a
+example and golden programs -- split into pieces of at most 4 KB, since a
 seed larger than `-max_len` is wasted -- and run it with the flags CI uses:
 value profiling, so a run rewards inputs whose comparisons come closer to
 flipping, and `assemble`'s dictionary of every mnemonic and directive plus

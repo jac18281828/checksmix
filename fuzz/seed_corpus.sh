@@ -1,15 +1,24 @@
 #!/usr/bin/env bash
 # Seeds `assemble` and `mmo_decode`'s corpora from the repo's own example
-# and soundness programs, split into pieces of at most 4 KB so
+# and golden programs, split into pieces of at most 4 KB so
 # `-max_len=4096` never discards a seed whole. `assemble`'s pieces stay
 # line-aligned; a corpus item need not itself assemble.
 set -euo pipefail
 
 MAX_SEED_BYTES=4096
 
+seed_name() {
+  local src="$1"
+  if [ "$(basename "$src")" = program.mms ]; then
+    echo "$(basename "$(dirname "$src")").mms"
+  else
+    basename "$src"
+  fi
+}
+
 split_lines() {
   local src="$1" outdir="$2" base
-  base=$(basename "$src")
+  base=$(seed_name "$src")
   awk -v outdir="$outdir" -v base="$base" -v max="$MAX_SEED_BYTES" '
     BEGIN { n = 0; buf = ""; size = 0 }
     {
@@ -41,11 +50,11 @@ split_bytes() {
 seed_assemble() {
   local outdir="$1"
   mkdir -p "$outdir"
-  for src in examples/*.mms tests/resources/soundness/*.mms; do
+  for src in examples/*.mms tests/golden/*/program.mms; do
     if [ "$(wc -c <"$src")" -gt "$MAX_SEED_BYTES" ]; then
       split_lines "$src" "$outdir"
     else
-      cp "$src" "$outdir/"
+      cp "$src" "$outdir/$(seed_name "$src")"
     fi
   done
 }
@@ -53,8 +62,9 @@ seed_assemble() {
 seed_mmo_decode() {
   local mmixasm="$1" outdir="$2" src name mmo
   mkdir -p "$outdir"
-  for src in examples/*.mms tests/resources/soundness/*.mms; do
-    name=$(basename "$src" .mms)
+  for src in examples/*.mms tests/golden/*/program.mms; do
+    name=$(seed_name "$src")
+    name=${name%.mms}
     mmo="$outdir/$name.mmo.tmp"
     "$mmixasm" "$src" -o "$mmo"
     if [ "$(wc -c <"$mmo")" -gt "$MAX_SEED_BYTES" ]; then
