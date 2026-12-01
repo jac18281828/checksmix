@@ -78,11 +78,12 @@ use checksmix::{
     Host, MMix, MMixAssembler, SpecialReg, TrapCode, entry_point, start_program, write_image,
 };
 use std::cell::RefCell;
-use std::env::var_os;
+use std::env::{temp_dir, var_os};
 use std::fmt;
 use std::fs;
 use std::io::{self, Cursor, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::process;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -339,6 +340,7 @@ fn run_program(
     Ok((mmix, outcome))
 }
 
+/// Every octa-aligned address holding a nonzero byte, ascending.
 fn occupied_octas(mmix: &MMix) -> Vec<(u64, u64)> {
     let mut addrs: Vec<u64> = mmix.occupied().map(|(addr, _)| addr & !7).collect();
     addrs.sort_unstable();
@@ -661,7 +663,8 @@ fn run_suite(root: &Path, selection: Option<&str>, rewrite: bool) -> Result<(), 
         .collect();
 
     if folders.is_empty() {
-        return Err(format!("no golden folder under {}", root.display()));
+        failures.push(format!("no golden folder under {}", root.display()));
+        return Err(format!("golden suite failed:\n\n{}", failures.join("\n\n")));
     }
     if let Some(name) = selection
         && !folders.contains(&name)
@@ -786,19 +789,36 @@ fn a_diagnostic_before_a_clean_halt_still_fails_the_run() {
     assert!(err.contains("run emitted a diagnostic"), "{err}");
 }
 
-const SAYS_HELLO: &str = "\tLOC\tData_Segment\n\tGREG\t@\nText\tBYTE\t\"hello\",10,0\n\tLOC\t#100\n\
-                          Main\tLDA\t$255,Text\n\tTRAP\t0,Fputs,StdOut\n\tSET\t$255,0\n\
-                          \tTRAP\t0,Halt,0\n";
-
-const SAYS_HELLO_EXITING_THREE: &str = "\tLOC\tData_Segment\n\tGREG\t@\nText\tBYTE\t\"hello\",10,0\n\
-                                        \tLOC\t#100\nMain\tLDA\t$255,Text\n\
-                                        \tTRAP\t0,Fputs,StdOut\n\tSET\t$255,3\n\
-                                        \tTRAP\t0,Halt,0\n";
+fn says_hello(exit: u8) -> String {
+    format!(
+        "\tLOC\tData_Segment\n\tGREG\t@\nText\tBYTE\t\"hello\",10,0\n\tLOC\t#100\n\
+         Main\tLDA\t$255,Text\n\tTRAP\t0,Fputs,StdOut\n\tSET\t$255,{exit}\n\
+         \tTRAP\t0,Halt,0\n"
+    )
+}
 
 const ECHOES_ONE_LINE: &str = "\tLOC\tData_Segment\n\tGREG\t@\nParams\tOCTA\tBuffer,64\nBuffer\tBYTE\t0\n\
                                \tLOC\t#100\nMain\tLDA\t$255,Params\n\tTRAP\t0,Fgets,StdIn\n\
                                \tLDA\t$255,Buffer\n\tTRAP\t0,Fputs,StdOut\n\tSET\t$255,0\n\
                                \tTRAP\t0,Halt,0\n";
+
+const WRITES_WIDE_STRING: &str = "\tLOC\tData_Segment\n\tGREG\t@\nText\tWYDE\t#4849,#4A0A,0\n\
+                                  \tLOC\t#100\nMain\tLDA\t$255,Text\n\tTRAP\t0,Fputws,StdOut\n\
+                                  \tSET\t$255,0\n\tTRAP\t0,Halt,0\n";
+
+const WRITES_A_BLOCK: &str = "\tLOC\tData_Segment\n\tGREG\t@\nParams\tOCTA\tBuffer,6\nBuffer\tBYTE\t\"block\",10\n\
+                              \tLOC\t#100\nMain\tLDA\t$255,Params\n\tTRAP\t0,Fwrite,StdOut\n\
+                              \tSET\t$255,0\n\tTRAP\t0,Halt,0\n";
+
+const READS_WIDE_LINE_THEN_ECHOES: &str = "\tLOC\tData_Segment\n\tGREG\t@\nParams\tOCTA\tBuffer,64\nBuffer\tBYTE\t0\n\
+                                           \tLOC\t#100\nMain\tLDA\t$255,Params\n\tTRAP\t0,Fgetws,StdIn\n\
+                                           \tLDA\t$255,Buffer\n\tTRAP\t0,Fputs,StdOut\n\tSET\t$255,0\n\
+                                           \tTRAP\t0,Halt,0\n";
+
+const READS_A_BLOCK_THEN_ECHOES: &str = "\tLOC\tData_Segment\n\tGREG\t@\nParams\tOCTA\tBuffer,5\nBuffer\tBYTE\t0\n\
+                                         \tLOC\t#100\nMain\tLDA\t$255,Params\n\tTRAP\t0,Fread,StdIn\n\
+                                         \tLDA\t$255,Buffer\n\tTRAP\t0,Fputs,StdOut\n\tSET\t$255,0\n\
+                                         \tTRAP\t0,Halt,0\n";
 
 const WRITES_ONE_CHARACTER: &str = "\tLOC\t#100\nMain\tSET\t$255,65\n\
                                     \tTRAP\t0,Fputc,StdOut\n\tTRAP\t0,Halt,0\n";
@@ -809,8 +829,7 @@ struct TempSuite {
 
 impl TempSuite {
     fn new(test: &str) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("checksmix-golden-{}-{test}", std::process::id()));
+        let root = temp_dir().join(format!("checksmix-golden-{}-{test}", process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         Self { root }
@@ -843,7 +862,7 @@ fn hello_suite(test: &str, expect: &str) -> TempSuite {
     let suite = TempSuite::new(test);
     suite.folder(
         "hello",
-        &[(PROGRAM_FILE, SAYS_HELLO), (EXPECT_FILE, expect)],
+        &[(PROGRAM_FILE, &says_hello(0)), (EXPECT_FILE, expect)],
     );
     suite
 }
@@ -853,10 +872,7 @@ fn an_exit_rule_passes_on_the_exit_code_and_fails_on_another() {
     let suite = TempSuite::new("exit-rule");
     suite.folder(
         "three",
-        &[
-            (PROGRAM_FILE, SAYS_HELLO_EXITING_THREE),
-            (EXPECT_FILE, "exit 3\n"),
-        ],
+        &[(PROGRAM_FILE, &says_hello(3)), (EXPECT_FILE, "exit 3\n")],
     );
     assert_eq!(suite.run(None, false), Ok(()));
 
@@ -904,7 +920,7 @@ fn a_nonzero_exit_without_an_exit_rule_fails() {
     suite.folder(
         "three",
         &[
-            (PROGRAM_FILE, SAYS_HELLO_EXITING_THREE),
+            (PROGRAM_FILE, &says_hello(3)),
             (EXPECT_FILE, "line hello\n"),
         ],
     );
@@ -959,7 +975,7 @@ fn a_missing_program_fails_naming_the_folder() {
 #[test]
 fn a_missing_expect_fails_naming_the_folder() {
     let suite = TempSuite::new("missing-expect");
-    suite.folder("hello", &[(PROGRAM_FILE, SAYS_HELLO)]);
+    suite.folder("hello", &[(PROGRAM_FILE, &says_hello(0))]);
     let err = suite.run(None, false).unwrap_err();
     assert!(err.contains("hello: missing EXPECT"), "{err}");
 }
@@ -968,6 +984,15 @@ fn a_missing_expect_fails_naming_the_folder() {
 fn an_empty_suite_fails() {
     let suite = TempSuite::new("empty-suite");
     let err = suite.run(None, false).unwrap_err();
+    assert!(err.contains("no golden folder"), "{err}");
+}
+
+#[test]
+fn an_empty_suite_reports_a_file_in_its_root_too() {
+    let suite = TempSuite::new("empty-suite-with-file");
+    fs::write(suite.root.join("notes.txt"), "").unwrap();
+    let err = suite.run(None, false).unwrap_err();
+    assert!(err.contains("notes.txt"), "{err}");
     assert!(err.contains("no golden folder"), "{err}");
 }
 
@@ -1034,19 +1059,79 @@ fn a_write_to_standard_output_through_fputc_is_allowed() {
 }
 
 #[test]
+fn a_write_to_standard_output_through_fputws_is_allowed() {
+    let suite = TempSuite::new("fputws");
+    suite.folder(
+        "wide",
+        &[
+            (PROGRAM_FILE, WRITES_WIDE_STRING),
+            (EXPECT_FILE, "line HIJ\n"),
+        ],
+    );
+    assert_eq!(suite.run(None, false), Ok(()));
+}
+
+#[test]
+fn a_write_to_standard_output_through_fwrite_is_allowed() {
+    let suite = TempSuite::new("fwrite");
+    suite.folder(
+        "block",
+        &[
+            (PROGRAM_FILE, WRITES_A_BLOCK),
+            (EXPECT_FILE, "line block\n"),
+        ],
+    );
+    assert_eq!(suite.run(None, false), Ok(()));
+}
+
+#[test]
+fn a_read_from_standard_input_through_fgetws_is_allowed() {
+    let suite = TempSuite::new("fgetws");
+    suite.folder(
+        "wide",
+        &[
+            (PROGRAM_FILE, READS_WIDE_LINE_THEN_ECHOES),
+            (INPUT_FILE, "ABCD\0\nignored\n"),
+            (EXPECT_FILE, "line ABCD\n"),
+        ],
+    );
+    assert_eq!(suite.run(None, false), Ok(()));
+}
+
+#[test]
+fn a_read_from_standard_input_through_fread_is_allowed() {
+    let suite = TempSuite::new("fread");
+    suite.folder(
+        "block",
+        &[
+            (PROGRAM_FILE, READS_A_BLOCK_THEN_ECHOES),
+            (INPUT_FILE, "ping\nignored\n"),
+            (EXPECT_FILE, "line ping\n"),
+        ],
+    );
+    assert_eq!(suite.run(None, false), Ok(()));
+}
+
+#[test]
 fn every_failing_folder_is_named_in_sorted_order_in_one_failure() {
     let suite = TempSuite::new("two-failures");
     suite.folder(
         "zulu",
-        &[(PROGRAM_FILE, SAYS_HELLO), (EXPECT_FILE, "line zulu\n")],
+        &[(PROGRAM_FILE, &says_hello(0)), (EXPECT_FILE, "line zulu\n")],
     );
     suite.folder(
         "alpha",
-        &[(PROGRAM_FILE, SAYS_HELLO), (EXPECT_FILE, "line alpha\n")],
+        &[
+            (PROGRAM_FILE, &says_hello(0)),
+            (EXPECT_FILE, "line alpha\n"),
+        ],
     );
     suite.folder(
         "mike",
-        &[(PROGRAM_FILE, SAYS_HELLO), (EXPECT_FILE, "line hello\n")],
+        &[
+            (PROGRAM_FILE, &says_hello(0)),
+            (EXPECT_FILE, "line hello\n"),
+        ],
     );
     let err = suite.run(None, false).unwrap_err();
     let alpha = err.find("alpha: rule").expect(&err);
@@ -1067,7 +1152,10 @@ fn a_selection_runs_only_its_folder() {
     let suite = hello_suite("selection", "line hello\n");
     suite.folder(
         "broken",
-        &[(PROGRAM_FILE, SAYS_HELLO), (EXPECT_FILE, "line nothing\n")],
+        &[
+            (PROGRAM_FILE, &says_hello(0)),
+            (EXPECT_FILE, "line nothing\n"),
+        ],
     );
     assert_eq!(suite.run(Some("hello"), false), Ok(()));
     assert!(suite.run(None, false).is_err());
