@@ -664,9 +664,9 @@ fn run_suite(root: &Path, selection: Option<&str>, rewrite: bool) -> Result<(), 
 
     if folders.is_empty() {
         failures.push(format!("no golden folder under {}", root.display()));
-        return Err(format!("golden suite failed:\n\n{}", failures.join("\n\n")));
     }
     if let Some(name) = selection
+        && !folders.is_empty()
         && !folders.contains(&name)
     {
         return Err(format!(
