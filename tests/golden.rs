@@ -669,7 +669,7 @@ fn run_suite(root: &Path, selection: Option<&str>, rewrite: bool) -> Result<(), 
         && !folders.is_empty()
         && !folders.contains(&name)
     {
-        return Err(format!(
+        failures.push(format!(
             "CHECKSMIX_GOLDEN={name} names no folder; the folders are {}",
             folders.join(", ")
         ));
@@ -1144,6 +1144,15 @@ fn every_failing_folder_is_named_in_sorted_order_in_one_failure() {
 fn an_unknown_selection_fails() {
     let suite = hello_suite("unknown-selection", "line hello\n");
     let err = suite.run(Some("helo"), false).unwrap_err();
+    assert!(err.contains("CHECKSMIX_GOLDEN=helo"), "{err}");
+}
+
+#[test]
+fn an_unknown_selection_reports_a_file_in_its_root_too() {
+    let suite = hello_suite("unknown-selection-with-file", "line hello\n");
+    fs::write(suite.root.join("notes.txt"), "").unwrap();
+    let err = suite.run(Some("helo"), false).unwrap_err();
+    assert!(err.contains("notes.txt"), "{err}");
     assert!(err.contains("CHECKSMIX_GOLDEN=helo"), "{err}");
 }
 
