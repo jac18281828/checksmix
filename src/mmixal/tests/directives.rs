@@ -180,6 +180,22 @@ fn test_string_character_overflow_warns_at_its_opening_quote() {
 }
 
 #[test]
+fn test_string_spanning_a_crlf_line_break_keeps_the_carriage_return() {
+    let mut asm = MMixAssembler::new("BYTE \"a\r\nb\"", "<test>");
+    asm.parse().unwrap();
+    let bytes: Vec<MMixInstruction> = asm.instructions.iter().map(|(_, i)| i.clone()).collect();
+    assert_eq!(
+        bytes,
+        [
+            MMixInstruction::BYTE(0x61),
+            MMixInstruction::BYTE(0x0D),
+            MMixInstruction::BYTE(0x0A),
+            MMixInstruction::BYTE(0x62),
+        ]
+    );
+}
+
+#[test]
 fn test_string_character_above_ff_warns_as_a_byte_overflow() {
     let mut asm = MMixAssembler::new("BYTE \"€\"", "<test>");
     asm.parse().unwrap();

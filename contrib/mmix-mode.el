@@ -1159,7 +1159,8 @@ Leave one space when the text before POSITION already reaches COLUMN."
     (("SYNCIDI" "SYNCID") "SYNCID X, $Y, Z"
      "Synchronize instruction and data cache (immediate); X is a byte or a register holding one"))
   "One row per instruction form and directive: (SPELLINGS SYNTAX DESCRIPTION).
-SPELLINGS are the upper-case keywords the row documents.  SYNTAX lists the row's source forms, separated by \" / \".")
+SPELLINGS are the upper-case keywords the row documents.  SYNTAX lists
+the row's source forms, separated by \" / \".")
 
 (defconst mmix--instruction-help
   (let ((table (make-hash-table :test #'equal)))

@@ -38,15 +38,13 @@
 //! that runs to the end of the file included. The reader skips a `lop_spec`
 //! of any type, with its escaped tetras, up to the next lopcode other than
 //! `lop_quote`, and logs the skip at `debug`. A data tetra or `lop_quote`,
-//! plain or escaped, whose load address lies past `#FFFFFFFFFFFFFFFF` is
-//! also an
-//! `Err`: an item may fill the address space's last byte exactly, the
-//! same shape the writer emits for one there, but nothing may load after
-//! it until a `lop_loc` sets a fresh address. Reading stops once the
-//! postamble's octabytes are consumed -- a symbol table after them, or
-//! `lop_file`/`lop_line`/fixup records from an MMIXAL build, are never
-//! read. A `.mmo` whose preamble reads `#98090001` (version 0) is rejected
-//! and must be rebuilt.
+//! plain or escaped, whose load address lies past `#FFFFFFFFFFFFFFFF` is also
+//! an `Err`: an item may fill the address space's last byte exactly, the same
+//! shape the writer emits for one there, but nothing may load after it until a
+//! `lop_loc` sets a fresh address. Reading stops once the postamble's octabytes
+//! are consumed -- a symbol table after them, or `lop_file`/`lop_line`/fixup
+//! records from an MMIXAL build, are never read. A `.mmo` whose preamble reads
+//! `#98090001` (version 0) is rejected and must be rebuilt.
 
 use crate::mmix::{MMix, SpecialReg};
 use crate::mmixal::MMixInstruction;
@@ -742,10 +740,11 @@ impl MmoDecoder {
 
     /// Load the object file into `mmix`: every byte through
     /// [`MMix::write_loaded_byte`] (so an address assembled twice combines
-    /// by XOR, matching [`crate::debugger::write_image`]), rG set to the postamble's *G*, and `$G..=$255` set to
-    /// the postamble's values without raising rL (every register in that
-    /// range is `>= rG`). Returns the entry point. On `Err`, `mmix` is
-    /// untouched -- parsing runs to completion before anything is applied.
+    /// by XOR, matching [`crate::debugger::write_image`]), rG set to the
+    /// postamble's *G*, and `$G..=$255` set to the postamble's values without
+    /// raising rL (every register in that range is `>= rG`). Returns the entry
+    /// point. On `Err`, `mmix` is untouched -- parsing runs to completion
+    /// before anything is applied.
     pub fn load(&self, mmix: &mut MMix) -> Result<u64, String> {
         let mut buffered: Vec<(u64, u8)> = Vec::new();
         let mut collect = |addr: u64, byte: u8| buffered.push((addr, byte));
