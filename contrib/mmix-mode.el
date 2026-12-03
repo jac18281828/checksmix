@@ -23,11 +23,9 @@
 ;;     behind/ahead of it in an operand.
 ;;   - Mnemonics and directives match in upper case only; predefined
 ;;     symbols (`rJ', `StdOut', `Fputs', `ROUND_NEAR', ...) are
-;;     case-sensitive in their own spelling, `debug' is checksmix's own
-;;     lower-case directive.
+;;     case-sensitive in their own spelling.
 ;;   - The explicit immediate spellings (ADDI, SETI, GETAB, ...), the
-;;     extension HALT, INCLUDE and the `debug "text"' preprocessor line
-;;     are all keywords.
+;;     extension HALT and INCLUDE are all keywords.
 ;;
 ;; A name the buffer defines is highlighted where it is used, in the face
 ;; of its definition: a label as a function name, an IS or GREG name as a
@@ -105,9 +103,6 @@
     "LOCAL" "BSPEC" "ESPEC")
   "Every assembler directive checksmix accepts, in upper case.")
 
-(defconst mmix-debug-directive "debug"
-  "checksmix's case-sensitive preprocessor line, `debug \"text\"'.")
-
 (defconst mmix-special-registers
   '(("rB" 0 "bootstrap register (trip)")
     ("rD" 1 "dividend register")
@@ -181,8 +176,6 @@
      . "TRAP function #80: Write one byte to Handle; TRAP 0,Fputc,Handle; $255's low byte; returns 0, or −1")
     ("Time"
      . "TRAP function #81: Report the current time; TRAP 0,Time,Handle; Handle selects seconds (0), milliseconds (1) or microseconds (2); returns the time in $255")
-    ("Debug"
-     . "TRAP function #82: Backs the debug \"text\" directive; TRAP 0,Debug,K, K the directive's 0-based index")
     ("ROUND_CURRENT" . "rounding-mode override 0: use rA's mode")
     ("ROUND_OFF" . "rounding-mode override 1: toward zero")
     ("ROUND_UP" . "rounding-mode override 2: toward +infinity")
@@ -212,9 +205,8 @@ Each is (NAME . MEANING).")
   (let ((table (make-hash-table :test #'equal)))
     (dolist (name mmix-instructions) (puthash name 'instruction table))
     (dolist (name mmix-directives) (puthash name 'directive table))
-    (puthash mmix-debug-directive 'directive table)
     table)
-  "Map from a keyword, upper case except `debug', to its kind.")
+  "Map from an upper-case keyword to its kind.")
 
 (defun mmix--keyword-kind (word)
   "Return `instruction', `directive' or nil for WORD."
@@ -342,24 +334,10 @@ label followed by one, and the conditions below follow that order."
   (when-let* ((statement (mmix--line-statement)))
     (mmix-statement-operation statement)))
 
-(defconst mmix--debug-line-regexp
-  (rx bol (? (* (not (any " \t\n"))) (+ (any " \t")))
-      "debug" (+ (any " \t")) "\"" (* (not (any "\"\n"))) "\""
-      (* (any " \t")) eol)
-  "A line checksmix's preprocessor expands as `debug \"text\"'.
-Nothing, not even a comment, may follow the closing quote.")
-
 (defun mmix--operation-kind (statement)
-  "Return the kind of STATEMENT's operation, or nil.
-`debug' is a directive only on a line checksmix's preprocessor expands."
-  (when-let* ((operation (mmix-statement-operation statement))
-              (kind (mmix--keyword-kind operation)))
-    (unless (and (string= operation mmix-debug-directive)
-                 (not (save-excursion
-                        (goto-char (mmix-statement-operation-beg statement))
-                        (beginning-of-line)
-                        (looking-at-p mmix--debug-line-regexp))))
-      kind)))
+  "Return the kind of STATEMENT's operation, or nil."
+  (when-let* ((operation (mmix-statement-operation statement)))
+    (mmix--keyword-kind operation)))
 
 (defun mmix--definition-kind (statement)
   "Return what STATEMENT's label defines: `label', `value' or nil.
@@ -1179,12 +1157,9 @@ Leave one space when the text before POSITION already reaches COLUMN."
     (("SYNCID") "SYNCID X, $Y, $Z / SYNCID X, $Y"
      "Synchronize instruction and data cache, or the range the base address $Y alone resolves to; X is a byte or a register holding one")
     (("SYNCIDI" "SYNCID") "SYNCID X, $Y, Z"
-     "Synchronize instruction and data cache (immediate); X is a byte or a register holding one")
-    (("debug") "debug \"text\""
-     "checksmix preprocessor line: print text and a newline to StdOut, preserving registers"))
+     "Synchronize instruction and data cache (immediate); X is a byte or a register holding one"))
   "One row per instruction form and directive: (SPELLINGS SYNTAX DESCRIPTION).
-SPELLINGS are the keywords the row documents, upper case except
-`debug'.  SYNTAX lists the row's source forms, separated by \" / \".")
+SPELLINGS are the upper-case keywords the row documents.  SYNTAX lists the row's source forms, separated by \" / \".")
 
 (defconst mmix--instruction-help
   (let ((table (make-hash-table :test #'equal)))
@@ -1231,8 +1206,7 @@ Report the text through eldoc's CALLBACK."
    (let ((default (mmix--line-operation)))
      (list (completing-read
             (format-prompt "Describe instruction" default)
-            (append mmix-instructions mmix-directives
-                    (list mmix-debug-directive))
+            (append mmix-instructions mmix-directives)
             nil nil nil nil default))))
   (let ((entries (mmix-instruction-help word)))
     (unless entries

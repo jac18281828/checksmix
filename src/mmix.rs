@@ -71,11 +71,6 @@ pub struct MMix {
     /// installs anything else.
     host: Box<dyn Host>,
 
-    /// The strings every `debug` directive collected, `K`-indexed. Installed
-    /// by [`MMix::set_debug_strings`] at load time; [`TrapCode::Debug`]
-    /// reads it and touches nothing else.
-    debug_strings: Vec<Vec<u8>>,
-
     /// Whether [`MMix::write_byte`] records the address it touches. Survives
     /// [`MMix::reset`]; see [`MMix::set_journal`].
     journal_enabled: bool,
@@ -127,7 +122,6 @@ impl MMix {
             file_handles: HashMap::new(),
             exit_code: 0,
             host,
-            debug_strings: Vec::new(),
             journal_enabled: false,
             journal: HashSet::new(),
             loaded: BTreeSet::new(),
@@ -237,13 +231,6 @@ impl MMix {
                 },
             );
         }
-    }
-
-    /// Install the string table every `debug` directive's `TRAP 0,Debug,K`
-    /// reads from, `K`-indexed. The loader (`write_image`, `run_mmo`) calls
-    /// this once, before the program runs.
-    pub fn set_debug_strings(&mut self, strings: Vec<Vec<u8>>) {
-        self.debug_strings = strings;
     }
 
     /// Get the value of a general-purpose register.

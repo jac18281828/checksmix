@@ -16,12 +16,9 @@
 //!   always with a count of exactly 1.
 //! - **Special**: a `BSPEC` block's data, one `lop_spec` record of the
 //!   block's type, written before the first loaded item at or above the
-//!   block's address and ahead of the `debug` string table. A `lop_loc` to
-//!   the block's address precedes it unless the loader is already there,
-//!   and a `lop_loc` precedes any loaded data after it, because a record
-//!   ends only at the next lopcode. A `debug` directive's string table is
-//!   one `lop_spec` record per string, type [`LOP_SPEC_DEBUG_STRING`],
-//!   length-prefixed and zero-padded to a tetra boundary.
+//!   block's address. A `lop_loc` to the block's address precedes it unless
+//!   the loader is already there, and a `lop_loc` precedes any loaded data
+//!   after it, because a record ends only at the next lopcode.
 //! - **Postamble**: `#980A00`*G*, then `256 - G` octabytes (high tetra
 //!   first) for `$G..=$255` -- *G* is the rG [`crate::write_image`] derives
 //!   from the same `GREG` pairs [`MmoGenerator::with_greg_inits`] carries,
@@ -35,14 +32,14 @@
 //! `lop_loc`, `lop_spec` or `lop_post` after the preamble; any of those four
 //! in a shape the writer doesn't produce (a `lop_quote` count other than 1,
 //! a `lop_loc` other than `#98010002` or whose address isn't a multiple of
-//! 4, a debug-string `lop_spec` payload tetra starting `#98` that isn't
-//! the `#98000001` escape, a `lop_post` with a nonzero Y or a *G* below 32); a preamble
+//! 4, a `lop_spec` payload tetra starting `#98` that isn't the `#98000001`
+//! escape, a `lop_post` with a nonzero Y or a *G* below 32); a preamble
 //! whose version isn't 1; and a file that ends mid-record, a `lop_spec`
-//! that runs to the end of the file included. A `lop_spec` of any type but
-//! the debug-string one is not rejected: the reader skips it and its
-//! escaped tetras up to the next lopcode other than `lop_quote`, and logs
-//! the skip at `debug`. A data tetra or `lop_quote`, plain or escaped,
-//! whose load address lies past `#FFFFFFFFFFFFFFFF` is also an
+//! that runs to the end of the file included. The reader skips a `lop_spec`
+//! of any type, with its escaped tetras, up to the next lopcode other than
+//! `lop_quote`, and logs the skip at `debug`. A data tetra or `lop_quote`,
+//! plain or escaped, whose load address lies past `#FFFFFFFFFFFFFFFF` is
+//! also an
 //! `Err`: an item may fill the address space's last byte exactly, the
 //! same shape the writer emits for one there, but nothing may load after
 //! it until a `lop_loc` sets a fresh address. Reading stops once the
@@ -53,7 +50,6 @@
 
 use crate::mmix::{MMix, SpecialReg};
 use crate::mmixal::MMixInstruction;
-use std::cell::RefCell;
 use std::collections::HashMap;
 use tracing::debug;
 
@@ -61,10 +57,6 @@ use crate::encode::encode_instruction_bytes;
 
 /// MMO escape code - all MMO files must start with this
 pub const MM: u8 = 0x98;
-
-/// `lop_spec`'s type field for a `debug` directive's string table: the only
-/// `lop_spec` type the reader decodes, and one a `BSPEC` block may not use.
-pub const LOP_SPEC_DEBUG_STRING: u16 = 0x4442;
 
 /// The rG value MMIX derives from a program's `GREG` initializers: the
 /// lowest-numbered register `GREG` allocated, floored at 32 (registers
@@ -194,10 +186,6 @@ pub(crate) struct MmoGenerator {
     instructions: Vec<(u64, MMixInstruction)>,
     /// Symbol table (labels)
     labels: HashMap<String, u64>,
-    /// The `debug` directive string table, `K`-indexed, written as
-    /// `lop_spec` records ahead of `lop_post`. Empty unless
-    /// `with_debug_strings` was called.
-    debug_strings: Vec<Vec<u8>>,
     /// The `BSPEC` blocks, each written as a `lop_spec` record at its
     /// position in the loaded data. Empty unless `with_special_blocks` was
     /// called.
@@ -218,17 +206,9 @@ impl MmoGenerator {
         Self {
             instructions,
             labels,
-            debug_strings: Vec::new(),
             special_blocks: Vec::new(),
             greg_inits: Vec::new(),
         }
-    }
-
-    /// Attach the `debug` directive string table this object file's
-    /// `lop_spec` records should carry, in `K` order.
-    pub(crate) fn with_debug_strings(mut self, strings: Vec<Vec<u8>>) -> Self {
-        self.debug_strings = strings;
-        self
     }
 
     /// Attach the `BSPEC` blocks this object file should carry, in source
@@ -268,11 +248,11 @@ impl MmoGenerator {
     /// Generate the object file: preamble, one `lop_loc` per contiguous run
     /// of assembled bytes followed by that run's data tetras (escaped where
     /// a tetra would otherwise collide with `MM`), the `BSPEC` records
-    /// interleaved at their positions, the `debug` string table, then the
-    /// postamble. A run's `lop_loc` address is its first byte's address
-    /// rounded down to a multiple of 4, the reference's own rule; the bytes
-    /// between that address and the run's real start are zero, so the run's
-    /// own data still lands where it was assembled.
+    /// interleaved at their positions, then the postamble. A run's
+    /// `lop_loc` address is its first byte's address rounded down to a
+    /// multiple of 4, the reference's own rule; the bytes between that
+    /// address and the run's real start are zero, so the run's own data
+    /// still lands where it was assembled.
     ///
     /// A `lop_spec` record ends only at the next lopcode, so loaded data
     /// after one always starts with a fresh `lop_loc`.
@@ -329,10 +309,6 @@ impl MmoGenerator {
         self.flush_run(&mut mmo, &mut loader, &mut pending_bytes);
         for block in blocks {
             self.emit_special_block(&mut mmo, &mut loader, block);
-        }
-
-        for text in &self.debug_strings {
-            self.emit_debug_string(&mut mmo, text);
         }
 
         self.emit_lop_post(&mut mmo, entry_point);
@@ -404,26 +380,6 @@ impl MmoGenerator {
         self.emit_data_tetras(mmo, &block.payload);
     }
 
-    /// Emit one `debug` directive's string as a `lop_spec` record: the type
-    /// field `LOP_SPEC_DEBUG_STRING`, then a payload tetra holding the byte
-    /// length, then the bytes zero-padded to a tetra boundary.
-    fn emit_debug_string(&self, mmo: &mut Vec<u8>, text: &[u8]) {
-        mmo.push(MM);
-        mmo.push(MmoRecordType::LopSpec as u8);
-        mmo.push((LOP_SPEC_DEBUG_STRING >> 8) as u8);
-        mmo.push((LOP_SPEC_DEBUG_STRING & 0xFF) as u8);
-
-        let mut payload = (text.len() as u32).to_be_bytes().to_vec();
-        payload.extend_from_slice(text);
-        while !payload.len().is_multiple_of(4) {
-            payload.push(0);
-        }
-
-        for tetra in payload.as_chunks::<4>().0 {
-            Self::emit_tetra(mmo, tetra);
-        }
-    }
-
     /// Emit `lop_loc`: `#98010002`, then `addr`'s high and low tetras.
     /// `addr` is always a multiple of 4, `generate`'s own invariant.
     fn emit_lop_loc(&self, mmo: &mut Vec<u8>, addr: u64) {
@@ -464,25 +420,12 @@ impl MmoGenerator {
 /// MMO file decoder
 pub struct MmoDecoder {
     data: Vec<u8>,
-    /// The `debug` directive string table `decode` collected from any
-    /// `lop_spec` records of type `LOP_SPEC_DEBUG_STRING`, `K`-indexed.
-    /// Interior-mutable because `decode` takes `&self`.
-    debug_strings: RefCell<Vec<Vec<u8>>>,
 }
 
 impl MmoDecoder {
     /// Create a new MMO decoder
     pub fn new(data: Vec<u8>) -> Self {
-        Self {
-            data,
-            debug_strings: RefCell::new(Vec::new()),
-        }
-    }
-
-    /// The `debug` directive string table the last `decode` call collected,
-    /// in `K` order.
-    pub fn debug_strings(&self) -> Vec<Vec<u8>> {
-        self.debug_strings.borrow().clone()
+        Self { data }
     }
 
     /// Big-endian decode of exactly 4 bytes. Every call site has already
@@ -636,23 +579,13 @@ impl MmoDecoder {
         Ok((addr, 12))
     }
 
-    /// The tetra-padded length of a `lop_spec` payload declaring `byte_len`
-    /// bytes, or `None` when the `bytes_left` in the file cannot hold it.
-    /// Compared before any arithmetic on `byte_len` itself: on wasm32
-    /// (32-bit usize) a declared length near u32::MAX overflows the padding
-    /// multiply, and one past isize::MAX overflows Vec's own capacity limit.
-    /// A file too short for the declared length is truncated regardless, so
-    /// the caller bails out with that diagnosis, reserving nothing.
-    fn lop_spec_padded_len(byte_len: usize, bytes_left: usize) -> Option<usize> {
-        (byte_len <= bytes_left).then(|| byte_len.div_ceil(4) * 4)
-    }
-
-    /// Skip the payload of a `lop_spec` record that is not the `debug`
-    /// string table's: every tetra up to the next lopcode other than
-    /// `lop_quote`. Logs the record's type and payload length in tetras, and
-    /// returns the bytes consumed from `record_offset`. A record that runs to
-    /// the end of the file is truncated.
-    fn skip_lop_spec(data: &[u8], record_offset: usize, record_type: u16) -> Result<usize, String> {
+    /// `lop_spec`: skip the record's payload, every tetra up to the next
+    /// lopcode other than `lop_quote`. Logs the record's type and payload
+    /// length in tetras, and returns the bytes consumed from
+    /// `record_offset`. A record that runs to the end of the file is
+    /// truncated.
+    fn skip_lop_spec(data: &[u8], record_offset: usize, y: u8, z: u8) -> Result<usize, String> {
+        let record_type = ((y as u16) << 8) | z as u16;
         let mut i = record_offset + 4;
         let mut payload_tetras = 0usize;
         loop {
@@ -673,49 +606,6 @@ impl MmoDecoder {
             "Skipped lop_spec type #{:04X}, {} payload tetras",
             record_type, payload_tetras
         );
-        Ok(i - record_offset)
-    }
-
-    /// `lop_spec`: the `debug` string table's own record type, length
-    /// prefixed and zero-padded to a tetra boundary. Appends the decoded
-    /// string and returns the bytes consumed from `record_offset`. A record
-    /// of any other type is skipped.
-    fn parse_lop_spec(
-        &self,
-        data: &[u8],
-        record_offset: usize,
-        y: u8,
-        z: u8,
-    ) -> Result<usize, String> {
-        let record_type = ((y as u16) << 8) | z as u16;
-        if record_type != LOP_SPEC_DEBUG_STRING {
-            return Self::skip_lop_spec(data, record_offset, record_type);
-        }
-        let mut i = record_offset + 4;
-        let (len_tetra, consumed) = match Self::read_payload_tetra(data, i)? {
-            Some(pair) => pair,
-            None => return Err(Self::truncated(record_offset)),
-        };
-        i += consumed;
-        let byte_len = u32::from_be_bytes(len_tetra) as usize;
-        let Some(padded_len) = Self::lop_spec_padded_len(byte_len, data.len().saturating_sub(i))
-        else {
-            return Err(Self::truncated(record_offset));
-        };
-
-        let mut payload = Vec::with_capacity(padded_len);
-        let mut remaining = padded_len;
-        while remaining > 0 {
-            let (tetra, consumed) = match Self::read_payload_tetra(data, i)? {
-                Some(pair) => pair,
-                None => return Err(Self::truncated(record_offset)),
-            };
-            i += consumed;
-            payload.extend_from_slice(&tetra);
-            remaining -= 4;
-        }
-        payload.truncate(byte_len);
-        self.debug_strings.borrow_mut().push(payload);
         Ok(i - record_offset)
     }
 
@@ -772,7 +662,6 @@ impl MmoDecoder {
         F: FnMut(u64, u8),
     {
         debug!("Decoding MMIX object code (.mmo format)");
-        self.debug_strings.borrow_mut().clear();
         let data = &self.data;
 
         Self::parse_preamble(data)?;
@@ -826,7 +715,7 @@ impl MmoDecoder {
                     i = record_offset + consumed;
                 }
                 Ok(MmoRecordType::LopSpec) => {
-                    i = record_offset + self.parse_lop_spec(data, record_offset, y, z)?;
+                    i = record_offset + Self::skip_lop_spec(data, record_offset, y, z)?;
                 }
                 Ok(MmoRecordType::LopPost) => {
                     return Self::parse_lop_post(data, record_offset, y, z);
@@ -853,8 +742,7 @@ impl MmoDecoder {
 
     /// Load the object file into `mmix`: every byte through
     /// [`MMix::write_loaded_byte`] (so an address assembled twice combines
-    /// by XOR, matching [`crate::debugger::write_image`]), the `debug`
-    /// string table, rG set to the postamble's *G*, and `$G..=$255` set to
+    /// by XOR, matching [`crate::debugger::write_image`]), rG set to the postamble's *G*, and `$G..=$255` set to
     /// the postamble's values without raising rL (every register in that
     /// range is `>= rG`). Returns the entry point. On `Err`, `mmix` is
     /// untouched -- parsing runs to completion before anything is applied.
@@ -866,7 +754,6 @@ impl MmoDecoder {
         for (addr, byte) in buffered {
             mmix.write_loaded_byte(addr, byte);
         }
-        mmix.set_debug_strings(self.debug_strings());
         mmix.set_special(SpecialReg::RG, g as u64);
         for reg in g..=255u8 {
             mmix.set_register(reg, registers.get(&reg).copied().unwrap_or(0));
@@ -1317,54 +1204,6 @@ Main\tTRAP\t0,Halt,0
         }
     }
 
-    #[test]
-    fn test_debug_strings_round_trip_through_lop_spec_records() {
-        let instructions = vec![(0x100, MMixInstruction::TRAP(0, 0, 0))];
-        let strings = vec![b"one".to_vec(), b"two, longer".to_vec()];
-
-        let generator =
-            MmoGenerator::new(instructions, HashMap::new()).with_debug_strings(strings.clone());
-        let mmo_data = generator.generate();
-
-        let decoder = MmoDecoder::new(mmo_data);
-        let mut memory = HashMap::new();
-        decoder
-            .decode(|addr, byte| {
-                memory.insert(addr, byte);
-            })
-            .expect("well-formed object code");
-
-        assert_eq!(decoder.debug_strings(), strings);
-        // The instruction stream survives alongside the string table.
-        assert!(memory.contains_key(&0x100));
-    }
-
-    #[test]
-    fn test_debug_string_payload_starting_with_mm_is_quoted() {
-        // A string whose bytes happen to start with the MM escape code: the
-        // encoder must precede that payload tetra with lop_quote, and the
-        // decoder must still recover the original bytes.
-        let text = vec![MM, 0x02, 0x03, 0x04];
-
-        let generator =
-            MmoGenerator::new(Vec::new(), HashMap::new()).with_debug_strings(vec![text.clone()]);
-        let mmo_data = generator.generate();
-
-        // The escaped tetra shows up as MM, lop_quote, 00, 01, then MM again
-        // (the payload byte itself), which a naive "every MM starts a
-        // record" reader would misparse -- proof the generator emits it and
-        // the decoder's own reader (below) consumes it correctly.
-        assert!(
-            mmo_data
-                .windows(4)
-                .any(|w| w == [MM, MmoRecordType::LopQuote as u8, 0x00, 0x01])
-        );
-
-        let decoder = MmoDecoder::new(mmo_data);
-        decoder.decode(|_, _| {}).expect("well-formed object code");
-        assert_eq!(decoder.debug_strings(), vec![text]);
-    }
-
     /// `with_greg_inits` with one `GREG` derives *G* = 254 (floored at 32,
     /// same as `write_image`) and a postamble carrying `$254` and `$255`.
     #[test]
@@ -1717,8 +1556,8 @@ Main\tTRAP\t0,Halt,0
         }
     }
 
-    /// A `lop_spec` of a type other than the debug-string one is skipped up
-    /// to the next lopcode, and the data a `lop_loc` places after it loads.
+    /// A `lop_spec` is skipped up to the next lopcode, and the data a
+    /// `lop_loc` places after it loads.
     #[test]
     fn decode_skips_a_foreign_lop_spec_and_loads_the_data_after_it() {
         let mut data = valid_preamble();
@@ -1737,7 +1576,6 @@ Main\tTRAP\t0,Halt,0
             mmix.occupied().collect::<Vec<_>>(),
             vec![(0x100, 1), (0x101, 2), (0x102, 3), (0x103, 4)]
         );
-        assert!(decoder.debug_strings().is_empty());
     }
 
     /// A skipped `lop_spec` payload may hold `lop_quote`-escaped tetras; the
@@ -1812,48 +1650,6 @@ Main\tTRAP\t0,Halt,0
         let mut mmix = MMix::new();
         assert_eq!(decoder.load(&mut mmix).unwrap_err(), expected);
         assert_machine_untouched(&mmix);
-    }
-
-    /// A `lop_spec` length checked against the bytes left, before any
-    /// arithmetic on it: on a 32-bit `usize` (wasm32) `0xFFFFFFFF` both
-    /// overflows the padding multiply (`div_ceil(4) * 4`) and would
-    /// overflow `Vec::with_capacity`'s own limit past that. On every
-    /// target this 20-byte file is truncated regardless.
-    #[test]
-    fn decode_rejects_a_lop_spec_length_longer_than_the_file() {
-        let mut data = valid_preamble();
-        let spec_offset = data.len();
-        data.extend_from_slice(&[MM, MmoRecordType::LopSpec as u8, 0x44, 0x42]);
-        data.extend_from_slice(&0xFFFFFFFFu32.to_be_bytes()); // byte_len
-        data.extend_from_slice(&0u32.to_be_bytes()); // a lone payload tetra
-        let decoder = MmoDecoder::new(data);
-        let expected = format!(".mmo: file ends inside a record at offset {spec_offset:#x}");
-
-        assert_eq!(decoder.decode(|_, _| {}).unwrap_err(), expected);
-
-        let mut mmix = MMix::new();
-        assert_eq!(decoder.load(&mut mmix).unwrap_err(), expected);
-        assert_machine_untouched(&mmix);
-    }
-
-    /// The declared length is compared with the bytes left before it is
-    /// padded, so a length no file could hold reserves nothing on any
-    /// target.
-    #[test]
-    fn lop_spec_padded_len_is_none_when_the_file_cannot_hold_the_payload() {
-        assert_eq!(MmoDecoder::lop_spec_padded_len(1000, 20), None);
-        assert_eq!(MmoDecoder::lop_spec_padded_len(21, 20), None);
-        assert_eq!(MmoDecoder::lop_spec_padded_len(usize::MAX, 20), None);
-        assert_eq!(MmoDecoder::lop_spec_padded_len(usize::MAX, 0), None);
-    }
-
-    #[test]
-    fn lop_spec_padded_len_rounds_a_fitting_payload_up_to_a_tetra() {
-        assert_eq!(MmoDecoder::lop_spec_padded_len(0, 0), Some(0));
-        assert_eq!(MmoDecoder::lop_spec_padded_len(1, 4), Some(4));
-        assert_eq!(MmoDecoder::lop_spec_padded_len(4, 4), Some(4));
-        assert_eq!(MmoDecoder::lop_spec_padded_len(5, 8), Some(8));
-        assert_eq!(MmoDecoder::lop_spec_padded_len(20, 20), Some(20));
     }
 
     /// A `lop_pre` whose Z field (tetra count) isn't 1 is a shape the

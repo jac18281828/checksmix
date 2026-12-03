@@ -1,11 +1,8 @@
-//! Source preprocessing: whole-line comment blanking, `debug` directive expansion, and `INCLUDE` resolution.
+//! Source preprocessing: whole-line comment blanking and `INCLUDE` resolution.
 
-use super::DebugDirectiveFault;
 use super::MMixAssembler;
-use crate::mmix::TrapCode;
 use std::path::Path;
 use std::path::PathBuf;
-use tracing::debug;
 
 /// The U+FEFF a UTF-8 file may open with.
 const BYTE_ORDER_MARK: char = '\u{FEFF}';
@@ -30,10 +27,8 @@ impl MMixAssembler {
 
     /// Blank out every line whose first character (column 1, before any
     /// leading blank) is not a letter, digit, `:` or `_` -- the MMIXAL
-    /// reference's whole-line comment rule. Line-count-preserving, like
-    /// `preprocess_debug`, and run before it so a comment line's text can
-    /// never be mistaken for a `debug` directive. An indented line is not
-    /// covered: its content parses normally, blank or not.
+    /// reference's whole-line comment rule. Line-count-preserving. An indented
+    /// line is not covered: its content parses normally, blank or not.
     pub(super) fn blank_whole_line_comments(source: &str) -> String {
         let mut result = String::with_capacity(source.len());
         for line in source.split_inclusive('\n') {
@@ -51,66 +46,6 @@ impl MMixAssembler {
             }
         }
         result
-    }
-
-    /// Rewrite each `debug "text"` directive in `source` into
-    /// `TRAP 0,#82,K` on the directive's own line and label, and collect
-    /// its decoded text. The `TRAP` starts at the directive's column (column
-    /// 2 for a directive in column 1, which needs a blank ahead of it), so a
-    /// diagnostic on the rewritten line points where the user wrote the
-    /// directive. The operand is the numeric trap code, so neither `PREFIX`
-    /// nor a program's own `Debug` symbol can change it. `start_index` is the
-    /// `K` the first directive here receives — the count of directives every
-    /// earlier translation unit contributed. Nothing is written to guest
-    /// memory and no label is generated, so `K` costs one byte and the
-    /// directive costs one tetra.
-    ///
-    /// Returns the preprocessed source, the strings this source's
-    /// directives contributed (in `K` order), and the file/line/column of
-    /// the first directive to exceed the table's 256-entry limit or to hold
-    /// a double quote in its text, whichever comes first — `parse` turns that
-    /// into an assembly error rather than emitting a `K` that cannot fit
-    /// `TRAP`'s one-byte `Z`.
-    pub(super) fn preprocess_debug(
-        source: &str,
-        filename: &str,
-        start_index: usize,
-    ) -> (String, Vec<Vec<u8>>, Option<DebugDirectiveFault>) {
-        let mut result = String::new();
-        let mut strings = Vec::new();
-        let mut fault = None;
-
-        for (index, line) in source.lines().enumerate() {
-            let site = |label: Option<&str>| {
-                let col = label.map_or(0, |l| l.chars().count()) + 1;
-                (filename.to_string(), index + 1, col)
-            };
-            match match_debug_line(line) {
-                Some((label, DebugText::Text(text))) => {
-                    let k = start_index + strings.len();
-                    if k > 255 {
-                        fault.get_or_insert(DebugDirectiveFault::TableOverflow(site(label)));
-                    } else {
-                        result.push_str(&debug_trap_line(label.unwrap_or(""), k));
-                    }
-                    // debug text keeps the source's UTF-8 bytes: it lives
-                    // outside guest memory, going straight to the host's
-                    // handle 1, not through a data directive's per-character
-                    // value.
-                    strings.push(text.as_bytes().to_vec());
-                }
-                matched => {
-                    if let Some((label, DebugText::QuoteInText)) = matched {
-                        fault.get_or_insert(DebugDirectiveFault::QuoteInText(site(label)));
-                    }
-                    result.push_str(line);
-                    result.push('\n');
-                }
-            }
-        }
-
-        debug!("Preprocessed source:\n{}", result);
-        (result, strings, fault)
     }
 
     /// Expand `INCLUDE <file>` directives into an ordered list of translation
@@ -288,76 +223,4 @@ impl MMixAssembler {
         }
         result
     }
-}
-
-/// The `TRAP` line replacing a directive: `prefix` (the label and the blanks
-/// ahead of the keyword) with each blank written as a space, so the
-/// grammar's whitespace covers it and `TRAP` keeps the keyword's column.
-fn debug_trap_line(prefix: &str, k: usize) -> String {
-    let mut line: String = prefix
-        .chars()
-        .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .collect();
-    if line.is_empty() {
-        line.push(' ');
-    }
-    let code = TrapCode::Debug as u8;
-    format!("{line}TRAP\t0,#{code:02X},{k}\n")
-}
-
-/// What follows a `debug` keyword: the quoted text of a well-formed
-/// directive, or a quote after the text's closing quote.
-enum DebugText<'a> {
-    Text(&'a str),
-    QuoteInText,
-}
-
-/// Matches one line against a `debug "text"` directive: an optional
-/// label (blanks included, which the caller keeps as spaces and counts
-/// toward its overflow column) and the quoted text. A blank is any
-/// `char::is_whitespace` character.
-fn match_debug_line(line: &str) -> Option<(Option<&str>, DebugText<'_>)> {
-    if let Some((label_end, text)) = match_labeled_debug(line) {
-        return Some((Some(&line[..label_end]), text));
-    }
-    let text = match_debug_after(line, 0)?;
-    Some((None, text))
-}
-
-/// The labeled form: a run of blanks, alone or after a leading token,
-/// directly ahead of the keyword. Returns the label's byte length and
-/// the captured text.
-fn match_labeled_debug(line: &str) -> Option<(usize, DebugText<'_>)> {
-    let ws_start = line.char_indices().find(|(_, c)| c.is_whitespace())?.0;
-    let label_end = line[ws_start..]
-        .char_indices()
-        .find(|(_, c)| !c.is_whitespace())
-        .map_or(line.len(), |(i, _)| ws_start + i);
-    let text = match_debug_after(line, label_end)?;
-    Some((label_end, text))
-}
-
-/// The keyword, its required trailing blank, and the quoted text,
-/// starting at `start`. Rejects a missing blank or opening quote, an
-/// unterminated text, and any non-blank text after the closing quote;
-/// another quote after the closing quote is `DebugText::QuoteInText`.
-fn match_debug_after(line: &str, start: usize) -> Option<DebugText<'_>> {
-    let rest = line.get(start..)?.strip_prefix("debug")?;
-    let ws_end = rest
-        .char_indices()
-        .find(|(_, c)| !c.is_whitespace())
-        .map_or(rest.len(), |(i, _)| i);
-    if ws_end == 0 {
-        return None;
-    }
-    let after_quote = rest[ws_end..].strip_prefix('"')?;
-    let close = after_quote.find('"')?;
-    let trailing = &after_quote[close + 1..];
-    if trailing.contains('"') {
-        return Some(DebugText::QuoteInText);
-    }
-    if trailing.chars().any(|c| !c.is_whitespace()) {
-        return None;
-    }
-    Some(DebugText::Text(&after_quote[..close]))
 }

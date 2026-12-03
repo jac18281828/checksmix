@@ -33,9 +33,8 @@ impl MMixAssembler {
     }
 
     /// Format Pest parse errors in a user-friendly way. Pest reports a line
-    /// in the preprocessed text, which is also the line the user wrote it
-    /// on (`preprocess_debug` never changes a source's line count).
-    /// `source` is the preprocessed text the failed parse walked: an
+    /// in the comment-blanked text, which is also the line the user wrote it
+    /// on. `source` is the comment-blanked text the failed parse walked: an
     /// unterminated group reports as pest expecting more operator content
     /// (`weak_op`/`strong_op`/`group_ws`), never a missing `)`, so naming it
     /// takes a look at the source line rather than at pest's own positives.

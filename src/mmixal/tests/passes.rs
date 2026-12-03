@@ -5,7 +5,7 @@ use super::*;
 // ---- repeated parse ------------------------------------------------
 
 /// A forward reference, a named and a local-label `GREG`, a local label, a
-/// data directive that warns, a `debug` directive and a second unit.
+/// data directive that warns and a second unit.
 const STATEFUL_MAIN: &str = "\
         LOC     #100
 Base    GREG    #2000
@@ -13,7 +13,6 @@ Main    JMP     Fwd
         BYTE    300,\"hi\"
 1H      OCTA    Data_Segment
         GETA    $1,1B
-        debug   \"seen\"
 Fwd     SETL    $2,Limit
 Limit   IS      7
         LDA     $3,Base,8
@@ -43,12 +42,11 @@ fn surface(asm: &MMixAssembler) -> String {
         .map(|(file, line)| (asm.addr_for_line(file, line), asm.source_text(file, line)))
         .collect();
     format!(
-        "{:?}\n{labels:?}\n{symbols:?}\n{:?}\n{:?}\n{:?}\n{locs:?}\n{lines:?}\n{:?}",
+        "{:?}\n{labels:?}\n{symbols:?}\n{:?}\n{:?}\n{:?}\n{locs:?}\n{lines:?}",
         asm.instructions,
         asm.greg_inits,
         asm.warnings(),
         asm.generate_object_code(),
-        asm.debug_strings(),
     )
 }
 

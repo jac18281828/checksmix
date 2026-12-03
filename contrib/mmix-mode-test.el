@@ -67,7 +67,7 @@ INCLUDE is a preprocessor stage outside the grammar."
   "The mode's predefined symbols are exactly those the assembler seeds."
   (let* ((source (mmix-test--file-string "src/mmixal.rs"))
          (beg (string-search "pub fn new(source: &str" source))
-         (end (string-search "Self::preprocess_debug(" source beg)))
+         (end (string-search "Self::blank_whole_line_comments(" source beg)))
     (should (and beg end))
     (should
      (equal (mmix-test--matches "\"\\([A-Za-z_]+\\)\""
@@ -79,8 +79,7 @@ INCLUDE is a preprocessor stage outside the grammar."
 (ert-deftest mmix-every-keyword-has-help ()
   "The built-in reference documents every mnemonic and directive."
   (should (null (seq-remove #'mmix-instruction-help
-                            (append mmix-instructions mmix-directives
-                                    (list mmix-debug-directive))))))
+                            (append mmix-instructions mmix-directives)))))
 
 ;;;; Help
 
@@ -98,10 +97,9 @@ INCLUDE is a preprocessor stage outside the grammar."
   (should (string-prefix-p "BYTE" (caar (mmix-instruction-help "BYTE")))))
 
 (ert-deftest mmix-help-ignores-non-keywords ()
-  "Only a keyword has help; debug is case-sensitive."
+  "Only a keyword has help, and keywords are case-sensitive."
   (should-not (mmix-instruction-help "Main"))
-  (should-not (mmix-instruction-help "DEBUG"))
-  (should (mmix-instruction-help "debug")))
+  (should-not (mmix-instruction-help "halt")))
 
 (ert-deftest mmix-help-describes-predefined-symbols ()
   "Special registers and TRAP codes are documented, case-sensitively."
@@ -197,13 +195,6 @@ only its own upper-case spelling."
   (should (equal (mmix-test--indent "\tJMP\tADD\n\tLOC\tGREG\n")
                  "\tJMP\tADD\n\tLOC\tGREG\n")))
 
-(ert-deftest mmix-debug-is-a-directive-only-where-checksmix-expands-it ()
-  "Nothing may follow the text of a debug line, not even a comment."
-  (mmix-test--with-buffer
-      "Main\tdebug \"ok\"  \n\tdebug \"bad\" % note\n"
-    (should (eq (mmix-test--face-at "debug") 'font-lock-preprocessor-face))
-    (should-not (mmix-test--face-at "debug" 2))))
-
 (ert-deftest mmix-keywords-match-in-upper-case-only-and-symbols-are-case-sensitive ()
   "halt is not the instruction; Halt in an operand is the TRAP constant."
   (mmix-test--with-buffer "\thalt\n\tTRAP\t0,Halt,0\n\tGET\t$1,rJ\n\tGET\t$1,rj\n"
@@ -213,7 +204,7 @@ only its own upper-case spelling."
     (should-not (mmix-test--face-at "rj"))))
 
 (ert-deftest mmix-directives-and-definitions ()
-  "Directives, matched in upper case only; INCLUDE and debug are directives.
+  "Directives, matched in upper case only; INCLUDE is a directive.
 A name bound by IS or GREG is a variable, not a label."
   (mmix-test--with-buffer
       (concat "Five\tIS\t5\n"
@@ -221,7 +212,7 @@ A name bound by IS or GREG is a variable, not a label."
               "\tBYTE\t1\n"
               "\tOCTA\t2\n"
               "\tINCLUDE\tlib.mms\n"
-              "Main\tdebug \"hi\"\n"
+              "Main\tSWYM\n"
               "\t2ADDU\t$1,$2,$3\n")
     (should (eq (mmix-test--face-at "Five") 'font-lock-variable-name-face))
     (should (eq (mmix-test--face-at "IS") 'font-lock-preprocessor-face))
@@ -229,7 +220,6 @@ A name bound by IS or GREG is a variable, not a label."
     (should (eq (mmix-test--face-at "BYTE") 'font-lock-preprocessor-face))
     (should (eq (mmix-test--face-at "OCTA") 'font-lock-preprocessor-face))
     (should (eq (mmix-test--face-at "INCLUDE") 'font-lock-preprocessor-face))
-    (should (eq (mmix-test--face-at "debug") 'font-lock-preprocessor-face))
     (should (eq (mmix-test--face-at "Main") 'font-lock-function-name-face))
     (should (eq (mmix-test--face-at "2ADDU") 'font-lock-keyword-face))
     (should (eq (mmix-test--face-at "@") 'font-lock-number-face))))

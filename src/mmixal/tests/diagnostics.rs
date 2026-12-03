@@ -255,14 +255,21 @@ fn test_known_directive_missing_its_operand_is_not_unknown_operation() {
 }
 
 #[test]
-fn test_debug_directive_followed_by_a_semicolon_is_rejected() {
-    // The closing quote must be followed by nothing but blanks, a `%`
-    // comment, or end of line; `; HALT` fails that, so the preprocessor
-    // leaves the line untouched and the statement -- `Main` plus the
-    // unrecognized `debug "hi"` -- is printed whole rather than
-    // silently dropped.
-    let source = "\tLOC\t#100\nMain\tdebug \"hi\" ; HALT\n";
-    assert!(assemble_err(source).contains("unknown operation: Main\tdebug \"hi\""));
+fn test_a_debug_line_is_an_unknown_operation() {
+    let err = assemble_err("\tLOC\t#100\nMain\tdebug \"hi\"\n");
+    assert!(
+        err.starts_with("<test>:2:") && err.contains("syntax error: unknown operation"),
+        "{err}"
+    );
+}
+
+#[test]
+fn test_debug_is_not_a_predefined_symbol() {
+    let err = assemble_err("\tLOC\t#100\nMain\tTRAP\t0,Debug,0\n");
+    assert!(err.contains("Undefined symbol: Debug"), "{err}");
+
+    let mut asm = MMixAssembler::new("Debug\tIS\t7\n\tTRAP\t0,Halt,Debug\n", "<test>");
+    asm.parse().expect("a program may define its own Debug");
 }
 
 #[test]
@@ -841,90 +848,6 @@ fn test_predefined_symbol_redefined_after_use_names_file_line_and_column() {
         "<test>:2:12: predefined symbol 'Fputs' redefined after its \
              value was used at <test>:1"
     );
-}
-
-#[test]
-fn test_too_many_debug_directives_names_file_line_and_column() {
-    let mut source = String::new();
-    for _ in 0..256 {
-        source.push_str("debug \"x\"\n");
-    }
-    source.push_str("L debug \"overflow\"\n");
-    assert_eq!(
-        assemble_err(&source),
-        "<test>:257:3: error: too many `debug` directives in this \
-             program; the string table holds at most 256"
-    );
-}
-
-const DEBUG_QUOTE_MESSAGE: &str = "syntax error: a debug string cannot contain a double quote";
-
-#[test]
-fn test_debug_string_holding_a_quote_names_the_quote() {
-    assert_eq!(
-        assemble_err("Main HALT\n\ndebug \"a \\\"quoted\\\" b\"\n"),
-        format!("<test>:3:1: {DEBUG_QUOTE_MESSAGE}")
-    );
-    assert_eq!(
-        assemble_err("Main HALT\n\nL debug \"a\"b\"\n"),
-        format!("<test>:3:3: {DEBUG_QUOTE_MESSAGE}")
-    );
-}
-
-#[test]
-fn test_debug_quote_error_before_overflow_wins() {
-    let mut source = String::from("debug \"a\"b\"\n");
-    for _ in 0..257 {
-        source.push_str("debug \"x\"\n");
-    }
-    assert_eq!(
-        assemble_err(&source),
-        format!("<test>:1:1: {DEBUG_QUOTE_MESSAGE}")
-    );
-}
-
-#[test]
-fn test_debug_overflow_before_quote_error_wins() {
-    let mut source = String::new();
-    for _ in 0..257 {
-        source.push_str("debug \"x\"\n");
-    }
-    source.push_str("debug \"a\"b\"\n");
-    assert!(assemble_err(&source).starts_with("<test>:257:1: error: too many"));
-}
-
-#[test]
-fn test_debug_quote_error_in_a_later_unit_names_that_unit() {
-    let mut asm = MMixAssembler::new("Main debug \"ok\"\n HALT\n", "<first>");
-    asm.add_source("debug \"a\"b\"\n", "<second>");
-    assert_eq!(
-        asm.parse().unwrap_err(),
-        format!("<second>:1:1: {DEBUG_QUOTE_MESSAGE}")
-    );
-}
-
-#[test]
-fn test_debug_quote_error_in_an_earlier_unit_wins_over_a_later_one() {
-    let mut asm = MMixAssembler::new("Main debug \"a\"b\"\n HALT\n", "<first>");
-    asm.add_source("debug \"c\"d\"\n", "<second>");
-    assert_eq!(
-        asm.parse().unwrap_err(),
-        format!("<first>:1:6: {DEBUG_QUOTE_MESSAGE}")
-    );
-}
-
-#[test]
-fn test_other_debug_lines_are_unchanged() {
-    for source in [
-        "Main debug \"plain\"\n HALT\n",
-        "Main debug \"\"\n HALT\n",
-        "Main HALT\nL debug \"x\"\n",
-    ] {
-        let mut asm = MMixAssembler::new(source, "<test>");
-        assert!(asm.parse().is_ok(), "{source:?}");
-    }
-    let err = assemble_err("debug \"x\" trailing\n");
-    assert!(err.contains("unknown operation"), "{err}");
 }
 
 #[test]

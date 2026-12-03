@@ -1,6 +1,7 @@
 //! Tests for how a `BSPEC` block reaches the object file as a `lop_spec` record.
 
 use super::*;
+use crate::mmix::Stop;
 use std::collections::BTreeMap;
 
 const PREAMBLE: [u32; 2] = [0x9809_0101, 0];
@@ -243,12 +244,27 @@ fn test_bspec_block_opened_past_the_end_follows_a_block_at_a_lower_address() {
 }
 
 #[test]
-fn test_bspec_with_the_debug_string_type_is_an_error() {
-    let err = assemble_err("Main HALT\nBSPEC #4442\nESPEC\n");
-    assert_eq!(
-        err,
-        "<test>:2:7: syntax error: BSPEC type #4442 is reserved for the debug string table"
-    );
+fn test_object_with_a_4442_bspec_block_loads_and_runs_to_its_halt() {
+    let source = "\tLOC #100\n\
+        Main\tTRAP 0,Halt,0\n\
+        \tLOC #200\n\
+        \tBSPEC #4442\n\
+        \tTETRA 3\n\
+        \tBYTE \"abc\"\n\
+        \tESPEC\n\
+        \tLOC #300\n\
+        \tTETRA #0A0B0C0D\n";
+    let object = assemble(source).generate_object_code();
+
+    let mut mmix = MMix::new();
+    let decoder = MmoDecoder::new(object);
+    let entry = decoder.load(&mut mmix).expect("the object file loads");
+    assert_eq!(entry, 0x100);
+    assert_eq!(mmix.read_tetra(0x300), 0x0A0B_0C0D);
+
+    mmix.set_pc(entry);
+    let (_, stop) = mmix.run_until(10, |_| false);
+    assert_eq!(stop, Stop::Halted);
 }
 
 #[test]

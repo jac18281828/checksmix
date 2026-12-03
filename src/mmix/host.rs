@@ -106,7 +106,7 @@ pub trait Host: Any {
     fn now_micros(&mut self) -> u64;
 
     /// Report an operator-facing diagnostic message (an unsimulated
-    /// `TRAP`, a HALT/TRIP notice, a `Debug` index past the table).
+    /// `TRAP`, a HALT/TRIP notice).
     /// `StdHost` sends these to stderr via `eprintln!`.
     fn diagnostic(&mut self, msg: &str);
 
@@ -121,14 +121,12 @@ pub trait Host: Any {
     /// `arg255` and `result255` do not mean the same thing for every trap:
     /// - `Halt` never writes `$255`, so `result255` is simply the exit code
     ///   the program supplied in `$255` before the trap, echoed back.
-    /// - `Debug` never writes `$255` either, so `arg255` and `result255` are
-    ///   both whatever `$255` happened to hold — before and after are equal.
     /// - `Time` takes its unit in `arg` (the Z operand), not in `$255`, so
     ///   `arg255` is stale on entry and only `result255` reflects the trap.
     /// - `Fputc` and `Fclose` leave a status in `result255` (0 on success,
     ///   `-1` as an unsigned octabyte on failure), not a count or a value.
     ///
-    /// An embedder rendering a trap log should read these four cases
+    /// An embedder rendering a trap log should read these three cases
     /// before trusting `arg255`/`result255` at face value.
     fn trap(&mut self, code: TrapCode, arg: u8, arg255: u64, result255: u64) {
         let _ = (code, arg, arg255, result255);

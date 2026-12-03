@@ -1,6 +1,5 @@
 //! The two-pass walk: `parse`, per-statement dispatch, and special-mode (`BSPEC`/`ESPEC`) handling.
 
-use super::DebugDirectiveFault;
 use super::MMixAssembler;
 use super::MMixalParser;
 use super::Rule;
@@ -9,7 +8,7 @@ use super::SymbolType;
 use super::instructions::MMixInstruction;
 use super::tree::Children;
 use crate::encode::encode_instruction_bytes;
-use crate::mmo::{LOP_SPEC_DEBUG_STRING, SpecialBlock};
+use crate::mmo::SpecialBlock;
 use tracing::debug;
 
 /// Whether binding a statement's label first rejects a location counter
@@ -26,8 +25,8 @@ enum AddrCheck {
 
 impl MMixAssembler {
     /// Return every field a parse writes to the state `new` and `add_source`
-    /// built, so each `parse` starts from it. The sources, the `debug`
-    /// strings and the predefined names are inputs and stay.
+    /// built, so each `parse` starts from it. The sources and the
+    /// predefined names are inputs and stay.
     fn reset_parse_state(&mut self) {
         self.current_filename = self
             .sources
@@ -60,21 +59,6 @@ impl MMixAssembler {
 
     pub fn parse(&mut self) -> Result<(), String> {
         self.reset_parse_state();
-        match &self.debug_directive_fault {
-            Some(DebugDirectiveFault::TableOverflow((file, line, col))) => {
-                return Err(format!(
-                    "{file}:{line}:{col}: error: too many `debug` directives in this \
-                     program; the string table holds at most 256"
-                ));
-            }
-            Some(DebugDirectiveFault::QuoteInText((file, line, col))) => {
-                return Err(format!(
-                    "{file}:{line}:{col}: syntax error: a debug string cannot \
-                     contain a double quote"
-                ));
-            }
-            None => {}
-        }
 
         debug!("Starting MMIXAL parsing (two-pass)");
         match self.parse_two_pass() {
@@ -606,8 +590,7 @@ impl MMixAssembler {
     }
 
     /// `BSPEC expr`: opens special mode. `BSPEC` does not nest, and its
-    /// operand must fit in two bytes and differ from the type the `debug`
-    /// string table owns.
+    /// operand must fit in two bytes.
     fn open_special_mode(&mut self, pair: pest::iterators::Pair<Rule>) -> Result<(), String> {
         let (line, col) = pair.line_col();
         if self.in_special_mode {
@@ -626,12 +609,6 @@ impl MMixAssembler {
             return Err(format!(
                 "{}:{}:{}: syntax error: BSPEC operand {} does not fit in two bytes",
                 self.current_filename, op_line, op_col, value
-            ));
-        }
-        if value == u64::from(LOP_SPEC_DEBUG_STRING) {
-            return Err(format!(
-                "{}:{}:{}: syntax error: BSPEC type #{:X} is reserved for the debug string table",
-                self.current_filename, op_line, op_col, LOP_SPEC_DEBUG_STRING
             ));
         }
         self.in_special_mode = true;
@@ -842,9 +819,8 @@ impl MMixAssembler {
     }
 
     /// Record `addr`'s source location in the active translation unit:
-    /// `line`, in the preprocessed text pest walked, is also the line the
-    /// user wrote it on (`preprocess_debug` never changes a source's line
-    /// count).
+    /// `line`, in the comment-blanked text pest walked, is also the line
+    /// the user wrote it on.
     fn record_debug_info(&mut self, addr: u64, line: usize) {
         let file = self.sources[self.current_unit_index].filename.clone();
         self.debug_info.insert(addr, SourceLoc { file, line });

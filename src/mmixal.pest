@@ -142,7 +142,6 @@ bspec_directive = { directive_bspec ~ expr }
 espec_directive = { directive_espec }
 
 // Group all directives under a single rule
-// Note: debug directives are handled by preprocessor, not grammar
 directive = {
     prefix_directive
   | is_directive

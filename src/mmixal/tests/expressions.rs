@@ -550,14 +550,6 @@ fn test_byte_string_backslash_is_an_ordinary_byte() {
 }
 
 #[test]
-fn test_debug_string_holds_a_backslash_as_four_ordinary_bytes() {
-    let source = "        LOC     #100\nMain    debug \"a\\tb\"\n        TRAP    0,Halt,0\n";
-    let mut asm = MMixAssembler::new(source, "<test>");
-    asm.parse().unwrap();
-    assert_eq!(asm.debug_strings(), &[b"a\\tb".to_vec()]);
-}
-
-#[test]
 fn test_abutting_string_after_a_backslash_constant_is_a_remark_error() {
     // '\'' is a whole constant (the backslash); the string that abuts
     // it with no blank between reads as continuing the statement, not

@@ -588,30 +588,16 @@ impl TryFrom<u8> for Opcode {
     }
 }
 
-/// One input translation unit: its filename, the PREPROCESSED source the
-/// parser walks, and the ORIGINAL (un-preprocessed) source `source_text`
-/// reads from. `debug "text"` is the only rewrite `preprocess_debug` makes,
-/// and it replaces exactly one line with exactly one line, so a preprocessed
-/// line and its original always share the same 1-based number — no line map
-/// to carry between them.
+/// One input translation unit: its filename, the comment-blanked source the
+/// parser walks, and the original source `source_text` reads from. Blanking
+/// keeps every line, so a blanked line and its original share the same
+/// 1-based number.
 #[derive(Clone)]
 struct SourceUnit {
     filename: String,
     preprocessed: String,
-    /// Original, un-preprocessed source text as the user wrote it.
+    /// Original source text as the user wrote it.
     original: String,
-}
-
-/// Where a `debug` directive is: file, 1-based line and 1-based column.
-type DebugDirectiveSite = (String, usize, usize);
-
-/// The first fault `debug` directives record, in program order.
-#[derive(Debug, PartialEq)]
-enum DebugDirectiveFault {
-    /// A directive past the string table's 256-entry limit.
-    TableOverflow(DebugDirectiveSite),
-    /// A directive whose text holds a double quote.
-    QuoteInText(DebugDirectiveSite),
 }
 
 pub struct MMixAssembler {
@@ -657,16 +643,6 @@ pub struct MMixAssembler {
     current_unit_index: usize,
     /// Address -> original source location, populated during pass 2.
     debug_info: BTreeMap<u64, SourceLoc>,
-    /// The strings every `debug` directive collected so far, `K`-indexed in
-    /// program order across every translation unit added. What
-    /// `debug_strings()` returns, and what `generate_object_code` hands the
-    /// `.mmo` writer.
-    debug_strings: Vec<Vec<u8>>,
-    /// The first `debug` directive fault in program order, if the program
-    /// has one: a directive past the table's 256-entry limit, or one whose
-    /// text holds a double quote. `parse` turns it into an assembly error
-    /// before walking either pass.
-    debug_directive_fault: Option<DebugDirectiveFault>,
     /// The ten local-label lists, one per digit: each holds every `dH`
     /// occurrence's bound value, in source order, across the whole program.
     /// Built by pass 1; pass 2 reads them and appends nothing.
@@ -771,7 +747,7 @@ impl MMixAssembler {
         }
 
         // TRAP function codes: the reference's eleven, then checksmix's own
-        // extensions at #80-#82.
+        // extensions at #80-#81.
         for (name, code) in [
             ("Halt", TrapCode::Halt),
             ("Fopen", TrapCode::Fopen),
@@ -786,7 +762,6 @@ impl MMixAssembler {
             ("Ftell", TrapCode::Ftell),
             ("Fputc", TrapCode::Fputc),
             ("Time", TrapCode::Time),
-            ("Debug", TrapCode::Debug),
         ] {
             Self::seed_predefined(&mut symbols, name, SymbolType::Constant(code as u64));
         }
@@ -869,15 +844,12 @@ impl MMixAssembler {
             Self::seed_predefined(&mut symbols, handler_name, SymbolType::Constant(handler));
         }
 
-        // Blank whole-line comments, then expand debug directives.
         let blanked_source = Self::blank_whole_line_comments(source);
-        let (preprocessed_source, debug_strings, fault) =
-            Self::preprocess_debug(&blanked_source, filename, 0);
 
         Self {
             sources: vec![SourceUnit {
                 filename: filename.to_string(),
-                preprocessed: preprocessed_source,
+                preprocessed: blanked_source,
                 original: source.to_string(),
             }],
             current_filename: filename.to_string(),
@@ -895,8 +867,6 @@ impl MMixAssembler {
             greg_inits_seen: 0,
             current_unit_index: 0,
             debug_info: BTreeMap::new(),
-            debug_strings,
-            debug_directive_fault: fault,
             local_labels: Default::default(),
             local_occurrence: [0; 10],
             local_pending_digit: None,
@@ -914,27 +884,12 @@ impl MMixAssembler {
     /// so the result is identical to assembling the concatenation of inputs.
     pub fn add_source(&mut self, source: &str, filename: &str) {
         let source = Self::strip_byte_order_mark(source);
-        let start_index = self.debug_strings.len();
         let blanked_source = Self::blank_whole_line_comments(source);
-        let (preprocessed, mut strings, fault) =
-            Self::preprocess_debug(&blanked_source, filename, start_index);
-        self.debug_strings.append(&mut strings);
-        if self.debug_directive_fault.is_none() {
-            self.debug_directive_fault = fault;
-        }
         self.sources.push(SourceUnit {
             filename: filename.to_string(),
-            preprocessed,
+            preprocessed: blanked_source,
             original: source.to_string(),
         });
-    }
-
-    /// The strings every `debug` directive collected, `K`-indexed in
-    /// program order across every translation unit: string `K` is at index
-    /// `K`, decoded as `BYTE` decodes a string literal, with no trailing
-    /// newline added.
-    pub fn debug_strings(&self) -> &[Vec<u8>] {
-        &self.debug_strings
     }
 
     /// Every warning the last `parse()` raised, in source order.
@@ -963,10 +918,9 @@ impl MMixAssembler {
 
     /// The `.mmo` this program assembles to: every binary that writes an
     /// object file builds it through this method, so its `GREG` values and
-    /// debug strings always reach the file.
+    /// special blocks always reach the file.
     pub fn generate_object_code(&self) -> Vec<u8> {
         crate::mmo::MmoGenerator::new(self.instructions.clone(), self.labels.clone())
-            .with_debug_strings(self.debug_strings.clone())
             .with_special_blocks(self.special_blocks.clone())
             .with_greg_inits(self.greg_inits.clone())
             .generate()

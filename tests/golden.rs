@@ -14,7 +14,7 @@
 //! Any other entry in a folder fails the run, naming it. Entries whose names
 //! start with `.` are ignored. Folders run in sorted name order. A suite with
 //! no folder fails, and so does a run whose program leaves the allowed traps
-//! (`Halt`, `Debug`, `Fputs`/`Fputws`/`Fwrite`/`Fputc` on `StdOut`,
+//! (`Halt`, `Fputs`/`Fputws`/`Fwrite`/`Fputc` on `StdOut`,
 //! `Fgets`/`Fgetws`/`Fread` on `StdIn`), exhausts its instruction budget,
 //! halts without the `Halt` trap or emits a diagnostic.
 //!
@@ -238,7 +238,6 @@ impl Host for TestHost {
                 capture.halted = true;
                 capture.diagnostics.pop();
             }
-            TrapCode::Debug => {}
             TrapCode::Fputs | TrapCode::Fputws | TrapCode::Fwrite | TrapCode::Fputc
                 if arg == STDOUT_HANDLE => {}
             TrapCode::Fgets | TrapCode::Fgetws | TrapCode::Fread if arg == STDIN_HANDLE => {}
@@ -773,20 +772,6 @@ fn a_run_that_never_reaches_a_halt_trap_fails_naming_it() {
     };
     assert!(err.contains("halted without a Halt trap"), "{err}");
     assert!(err.contains("unsimulated TRAP 1,2,3"), "{err}");
-}
-
-#[test]
-fn a_diagnostic_before_a_clean_halt_still_fails_the_run() {
-    let source = "\tLOC\t#100\nMain\tTRAP\t0,Debug,200\n\tTRAP\t0,Halt,0\n";
-    let err = match run_program("debug-index-200", source, b"", 1_000) {
-        Ok(_) => panic!("expected a run that emitted a diagnostic to fail"),
-        Err(err) => err,
-    };
-    assert!(
-        err.contains("debug: index 200 has no string in the table"),
-        "{err}"
-    );
-    assert!(err.contains("run emitted a diagnostic"), "{err}");
 }
 
 fn says_hello(exit: u8) -> String {

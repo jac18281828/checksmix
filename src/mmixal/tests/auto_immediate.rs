@@ -719,7 +719,7 @@ fn test_round_mode_symbols_resolve_to_documented_values() {
     }
 }
 
-/// The reference's eleven TRAP codes, checksmix's three extensions, the
+/// The reference's eleven TRAP codes, checksmix's two extensions, the
 /// five `Fopen` modes, and the three standard handles, all at the
 /// values the ABI table names. Reverting `TrapCode`'s numbering turns
 /// one of these red.
@@ -740,7 +740,6 @@ fn test_predefined_trap_symbols_match_the_reference_abi() {
         ("Ftell", 10),
         ("Fputc", 0x80),
         ("Time", 0x81),
-        ("Debug", 0x82),
         ("TextRead", 0),
         ("TextWrite", 1),
         ("BinaryRead", 2),

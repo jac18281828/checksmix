@@ -1,4 +1,4 @@
-//! `TrapCode`, `FileHandle`, and the TRAP #0-#82 handlers behind them.
+//! `TrapCode`, `FileHandle`, and the TRAP #0-#81 handlers behind them.
 
 use super::MMix;
 use std::fs::{File, OpenOptions};
@@ -16,13 +16,11 @@ const TRANSFER_CHUNK: usize = 1_048_576;
 /// TRAP code identifiers for MMIX, numbered per the MMIXAL reference: every
 /// call is `TRAP 0,Code,Z`. `Z` means a different thing per code: ignored
 /// for `Halt`; the handle (0-255) for the file calls and `Fputc`; the unit
-/// for `Time` (0 seconds, 1 milliseconds, 2 microseconds); and for `Debug`,
-/// the 0-based index, in program order, of a `debug "text"` directive,
-/// looked up in the table `set_debug_strings` installed. `$255` carries any
+/// for `Time` (0 seconds, 1 milliseconds, 2 microseconds). `$255` carries any
 /// further argument (an address, for a call that takes two).
-/// `Fputc`, `Time` and `Debug` are checksmix's own extensions, given codes
-/// (`#80`-`#82`) well above the reference's range so an old binary's codes
-/// 11-13 halt as an unsimulated `TRAP` rather than running the wrong call.
+/// `Fputc` and `Time` are checksmix's own extensions, given codes
+/// (`#80`-`#81`) well above the reference's range so an old binary's codes
+/// 11-12 halt as an unsimulated `TRAP` rather than running the wrong call.
 ///
 /// More trap codes may be added in future releases, so downstream matches
 /// must carry a wildcard arm.
@@ -43,7 +41,6 @@ pub enum TrapCode {
     Ftell = 10,
     Fputc = 0x80,
     Time = 0x81,
-    Debug = 0x82,
 }
 
 impl TrapCode {
@@ -63,7 +60,6 @@ impl TrapCode {
             10 => Some(TrapCode::Ftell),
             0x80 => Some(TrapCode::Fputc),
             0x81 => Some(TrapCode::Time),
-            0x82 => Some(TrapCode::Debug),
             _ => None,
         }
     }
@@ -108,7 +104,6 @@ impl MMix {
             TrapCode::Fseek => self.handle_fseek(arg),
             TrapCode::Ftell => self.handle_ftell(arg),
             TrapCode::Time => self.handle_time(arg),
-            TrapCode::Debug => self.handle_debug(arg),
         };
         let result255 = self.get_register(255);
         self.host.trap(trap_code, arg, arg255, result255);
@@ -796,34 +791,6 @@ impl MMix {
             Err(_) => {
                 self.set_register(255, (-1i64) as u64);
                 debug!("Ftell failed");
-            }
-        }
-        self.advance_pc();
-        true
-    }
-
-    /// TRAP #82: Debug, checksmix's own extension backing the `debug
-    /// "text"` directive. `Z` indexes the table `set_debug_strings`
-    /// installed; writes that string and a newline to handle 1 through
-    /// `Host::write`. Changes no register, `$255` included. An index past
-    /// the table's end reports a diagnostic and continues, as does a write
-    /// that fails; a write that fails with `ErrorKind::BrokenPipe` reports
-    /// nothing, since the reader that left asked for the silence.
-    fn handle_debug(&mut self, index: u8) -> bool {
-        match self.debug_strings.get(index as usize) {
-            Some(text) => {
-                let mut bytes = text.clone();
-                bytes.push(b'\n');
-                if let Err(err) = self.host.write(1, &bytes)
-                    && err.kind() != std::io::ErrorKind::BrokenPipe
-                {
-                    self.host
-                        .diagnostic(&format!("debug: write to handle 1 failed: {err}"));
-                }
-            }
-            None => {
-                self.host
-                    .diagnostic(&format!("debug: index {index} has no string in the table"));
             }
         }
         self.advance_pc();

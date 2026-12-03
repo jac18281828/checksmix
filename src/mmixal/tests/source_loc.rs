@@ -5,121 +5,37 @@ use super::*;
 // ---- Source-level debug info (SourceLoc / source_loc / addr_for_line /
 // source_text): pc.1 of the mmixdb effort. ----------------------------
 
-/// Line fidelity across a labeled `debug` directive: the pinning test.
-/// A labeled `debug "..."` line, then a labeled instruction on the next
-/// line. Reverting the `preprocess_debug` line-count-preserving
-/// fix -- i.e. restoring the old two-line label/PUSHJ expansion --
-/// shifts every following line by one and makes this assertion fail.
-#[test]
-fn test_debug_directive_preserves_line_fidelity() {
-    let lines = [
-        "\tLOC\tData_Segment",
-        "\tGREG\t@",
-        "Text\tBYTE\t\"Hello world!\",10,0",
-        "",
-        "\tLOC\t#100",
-        "",
-        "Main\tdebug \"Version 0.1: Hello World Example\"",
-        "Start\tLDA\t$255,Text",
-        "\tTRAP\t0,Fputs,StdOut",
-        "\tTRAP\t0,Halt,0",
-    ];
-    let lda_line = lines.iter().position(|l| l.contains("LDA")).unwrap() + 1;
-    let source = lines.join("\n");
-
-    let mut asm = MMixAssembler::new(&source, "hello_world.mms");
-    asm.parse().unwrap();
-
-    let lda_addr = *asm.labels.get("Start").expect("Start label defined");
-    let loc = asm
-        .source_loc(lda_addr)
-        .expect("LDA's address should have a source location");
-    assert_eq!(loc.file, "hello_world.mms");
-    assert_eq!(loc.line, lda_line, "LDA must report its ORIGINAL line");
-}
-
 /// Inverse round-trip: `addr_for_line` returns the same address
 /// `source_loc` mapped back from.
 #[test]
 fn test_addr_for_line_round_trips_with_source_loc() {
-    let source = "Base\tGREG\t1\nMain\tdebug \"hi\"\nStart\tLDA\t$255,Start\n\tTRAP\t0,Halt,0\n";
+    let source = "% a note\nStart\tADDU\t$1,$2,3\n\tTRAP\t0,Halt,0\n";
 
     let mut asm = MMixAssembler::new(source, "<test>");
     asm.parse().unwrap();
 
-    let lda_addr = *asm.labels.get("Start").unwrap();
-    let loc = asm.source_loc(lda_addr).unwrap();
+    let start_addr = *asm.labels.get("Start").unwrap();
+    let loc = asm.source_loc(start_addr).unwrap();
     assert_eq!(
         asm.addr_for_line(&loc.file, loc.line),
-        Some(lda_addr),
+        Some(start_addr),
         "addr_for_line must invert source_loc"
     );
 }
 
-/// `source_text` returns the ORIGINAL line (the `debug` directive as the
-/// user wrote it), not the preprocessed `PUSHJ` text.
+/// `source_text` returns the ORIGINAL line (a whole-line comment as the
+/// user wrote it), not the blanked text the parser walks.
 #[test]
 fn test_source_text_returns_original_not_preprocessed() {
-    let source = "Base\tGREG\t1\nMain\tdebug \"hi\"\nStart\tLDA\t$255,Start\n";
+    let source = "% a note\nStart\tADDU\t$1,$2,3\n";
     let mut asm = MMixAssembler::new(source, "<test>");
     asm.parse().unwrap();
 
-    let text = asm.source_text("<test>", 2).expect("line 2 exists");
-    assert!(
-        text.contains("debug"),
-        "expected original text, got {text:?}"
-    );
-    assert!(
-        !text.contains("PUSHJ"),
-        "source_text must not leak preprocessed text, got {text:?}"
-    );
+    let text = asm.source_text("<test>", 1).expect("line 1 exists");
+    assert_eq!(text, "% a note");
 
-    let lda_text = asm.source_text("<test>", 3).expect("line 3 exists");
-    assert!(lda_text.contains("LDA"));
-}
-
-/// A syntax error after a `debug` line must name the ORIGINAL line, not
-/// the preprocessed one the landing pad shifts it to.
-#[test]
-fn test_syntax_error_after_a_debug_line_reports_the_original_line() {
-    let source = "\
-\tLOC\t#100
-Main\tdebug\t\"hi\"
-\tSET\t$1,7
-\tFLOT\t$1,$2,$3
-";
-    let mut asm = MMixAssembler::new(source, "<test>");
-    let err = asm
-        .parse()
-        .expect_err("FLOT $1,$2,$3 must still be rejected");
-    assert_eq!(
-        err, "<test>:4:10: register $2 cannot be used where a pure value is required",
-        "must report original line 4, not the preprocessed line the \
-             debug expansion's landing pad shifts it to"
-    );
-}
-
-/// A symbol redefined after two `debug` lines reports both the current
-/// and the first-definition site at their ORIGINAL lines.
-#[test]
-fn test_redefinition_after_two_debug_lines_reports_original_lines() {
-    let source = "\
-\tLOC\t#100
-Main\tdebug\t\"hi\"
-\tdebug\t\"ho\"
-Foo\tIS\t1
-\tSET\t$1,7
-Foo\tIS\t2
-";
-    let mut asm = MMixAssembler::new(source, "<test>");
-    let err = asm
-        .parse()
-        .expect_err("redefining Foo must still be rejected");
-    assert_eq!(
-        err, "<test>:6:1: symbol 'Foo' redefined (first defined at <test>:4)",
-        "both sites must report their ORIGINAL lines, not the \
-             preprocessed lines two debug expansions shift them to"
-    );
+    let addu_text = asm.source_text("<test>", 2).expect("line 2 exists");
+    assert!(addu_text.contains("ADDU"));
 }
 
 /// A data directive that emits multiple words maps every emitted address

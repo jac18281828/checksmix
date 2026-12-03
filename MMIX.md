@@ -161,8 +161,7 @@ of the record, each at the next multiple of its width (an `OCTA`'s at the next
 multiple of 4), with zero bytes between and after. The record sits in the
 loaded data at the location counter's address when `BSPEC` opened. A label
 after `ESPEC` has exactly the address it would have if the whole block were
-deleted. The type `#4442` is reserved for the `debug` string table, and
-`BSPEC #4442` is an error.
+deleted.
 
 ### Expressions
 
@@ -329,8 +328,8 @@ mmixasm         main.mms lib.mms -o prog.mmo
 
 `build` writes the MMIXAL reference's object format: a preamble with a
 zero timestamp (so the same source always builds the same bytes), one
-location record and its data tetras per contiguous run of assembled bytes, a
-`debug` string table, and a postamble carrying every `GREG`-initialized
+location record and its data tetras per contiguous run of assembled bytes,
+and a postamble carrying every `GREG`-initialized
 register through `$255`'s entry point. `run` on a `.mmo` reads exactly that
 shape back and rejects anything else — a stray record, a foreign-shaped one,
 or an unrecognized preamble version — rather than risk loading it wrong. A
@@ -562,14 +561,13 @@ not valid UTF-8; the reference accepts any name the host allows.
 
 ### Extensions
 
-Three codes are checksmix's own, numbered `#80`–`#82` so an old binary's
-codes 11–13 halt as an unsimulated `TRAP` rather than running the wrong call:
+Two codes are checksmix's own, numbered `#80` and `#81` so an old binary's
+codes 11–12 halt as an unsimulated `TRAP` rather than running the wrong call:
 
 | Code | Value | Behavior |
 | --- | --- | --- |
 | `Fputc` | `#80` | Write one byte (`$255`'s low byte) to `Handle`; shares `Fputs`'s capability check and read-write switching. Returns 0, or −1. |
 | `Time` | `#81` | `Handle` (`Z`) selects the unit: 0 seconds, 1 milliseconds, 2 microseconds since the Unix epoch. Returns the time in `$255`. |
-| `Debug` | `#82` | Backs the `debug "text"` directive, below. |
 
 A `TRAP` outside both tables above — any `X ≠ 0`, or `X = 0` with a `Code`
 neither one lists — sets `rBB ← $255`, `$255 ← rJ`, `rWW` to the address of
@@ -577,22 +575,6 @@ the instruction after the `TRAP`, `rXX` to the `TRAP` instruction word with
 its high bit set, and `rYY`/`rZZ` to `$Y`/`$Z`, exactly as the reference's
 TRAP page gives them. It then halts with a diagnostic, PC on the `TRAP`,
 exit code 1 — this VM has no kernel at `rT` to receive control.
-
-### `debug "text"`
-
-`debug "text"` is a checksmix extension, not part of MMIXAL. It assembles to
-one `TRAP 0,Debug,K` at its own address — labelled with the directive's own
-label, if it has one — where `K` is the directive's index, 0-based, in
-program order across every translation unit assembled together. `K` is one
-byte, so a 257th `debug` directive in one program is an assembly error
-naming its file and line.
-
-The directive's text is taken exactly as written between the quotes, as its
-own UTF-8 bytes, and lives in a table outside guest memory: nothing is
-written to guest memory and no label is generated. Running the TRAP writes
-the string and a newline (`#0A`) to handle 1, changing no register —
-`$255` included. A `K` past the table's end prints nothing and reports a
-diagnostic instead.
 
 ## Register stack
 
