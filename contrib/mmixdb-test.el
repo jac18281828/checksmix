@@ -12,6 +12,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'cl-lib)
 (require 'gud)
 (require 'mmixdb)
 
@@ -61,6 +62,16 @@ absolute path is shortened for readability.")
   (should (string-match gud-mmixdb-marker-regexp mmixdb-test--stop))
   (should (equal (match-string 1 mmixdb-test--stop) "/w/example.mms"))
   (should (equal (match-string 2 mmixdb-test--stop) "8")))
+
+(ert-deftest mmixdb-keeps-the-invoking-directory ()
+  (let (chdir)
+    (cl-letf (((symbol-function 'gud-common-init)
+               (lambda (&rest _)
+                 (setq chdir gud-chdir-before-run)
+                 (throw 'started nil))))
+      (let ((gud-chdir-before-run t))
+        (catch 'started (mmixdb "mmixdb day-01/day-01.mms"))))
+    (should-not chdir)))
 
 (provide 'mmixdb-test)
 ;;; mmixdb-test.el ends here

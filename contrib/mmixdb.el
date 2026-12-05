@@ -38,9 +38,12 @@ filter rather than a reimplementation of it.")
 
 ;;;###autoload
 (defun mmixdb (command-line)
-  "Run mmixdb on COMMAND-LINE under `gud-mode'."
+  "Run mmixdb on COMMAND-LINE under `gud-mode'.
+The debugger starts in `default-directory', not the program's directory, so
+paths the program opens resolve as they do from the invoking buffer."
   (interactive (list (gud-query-cmdline 'mmixdb)))
-  (gud-common-init command-line nil #'gud-mmixdb-marker-filter)
+  (let ((gud-chdir-before-run nil))
+    (gud-common-init command-line nil #'gud-mmixdb-marker-filter))
   (set (make-local-variable 'gud-minor-mode) 'mmixdb)
   (gud-def gud-step   "step"     "\C-s" "Step one source line, entering calls.")
   (gud-def gud-next   "next"     "\C-n" "Step one source line, stepping over calls.")
