@@ -1,0 +1,25 @@
+# Known answer: the square root of 2, OEIS A002193,
+#   1.41421356237309504880168872420969807856967187537694...
+# as IEEE 754 binary64 words. It lies between ...3BCC and ...3BCD, nearer
+# the upper, which fixes the four fsqrt 2 lines. "repaired" is the root
+# rounded to nearest, then the rest of the root rounded to nearest.
+# The newton, square and residual words were worked out in exact rational
+# arithmetic with each operation rounded once to 53 bits.
+# rA is the rounding mode in bits 17-16 and X, inexact, in bit 0.
+exit 0
+line newton 3FF8000000000000
+line newton 3FF6AAAAAAAAAAAA
+line newton 3FF6A0A0A0A0A0A0
+line newton 3FF6A09E667F57DB
+line newton 3FF6A09E667F3BCC
+line square 3FFFFFFFFFFFFFFE 3C99CACBC97EAA40 rA 0000000000000000
+line residual 3CB98D4D0DA05570 rA 0000000000000000
+line repaired 3FF6A09E667F3BCD BC9BDD3413B26456 rA 0000000000000001
+line fsqrt 2 near 3FF6A09E667F3BCD rA 0000000000000001
+line fsqrt 2 off  3FF6A09E667F3BCC rA 0000000000010001
+line fsqrt 2 up   3FF6A09E667F3BCD rA 0000000000020001
+line fsqrt 2 down 3FF6A09E667F3BCC rA 0000000000030001
+line fsqrt 4 near 4000000000000000 rA 0000000000000000
+line fsqrt 4 off  4000000000000000 rA 0000000000010000
+line fsqrt 4 up   4000000000000000 rA 0000000000020000
+line fsqrt 4 down 4000000000000000 rA 0000000000030000
