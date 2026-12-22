@@ -2,6 +2,8 @@
 
 * **Breaking: the `debug "text"` directive is gone.** `TrapCode::Debug`, `MMix::set_debug_strings`, `MMixAssembler::debug_strings` and `MmoDecoder::debug_strings` are removed with it, and `Debug` is no longer a predefined symbol. A `debug` line reports `syntax error: unknown operation`. `TRAP 0,#82` halts as an unsimulated trap, like any other unlisted code. The decoder skips a `#4442` `lop_spec` record in an object an earlier version wrote, so that object still loads, and `BSPEC #4442` assembles like any other type.
 
+* When an instruction raises two enabled exceptions, the one that does not trip now sets its event bit in `rA`, where it used to be lost: an overflowing `FMUL` with O and X enabled trips to `O_Handler` and leaves the X event set
+
 0.9.2 (2026-11-30)
 
 * `checksmix build` and `mmixasm` now write an object for a source with no instructions, holding one `TRAP 0,Halt,0` at its entry, where they used to fail with `no instructions to assemble`

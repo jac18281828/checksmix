@@ -386,11 +386,12 @@ rounding mode but ROUND_DOWN, except `(−0) + (−0) = −0`. In ROUND_DOWN it 
 
 ### rA event flags
 
-An arithmetic exception whose enable bit (below) is clear ORs its event flag
-into `rA`; event flags are never cleared automatically. One whose enable bit
-is set trips to its handler instead, and its event flag stays clear — see
-"User trips". The bit values are the predefined symbols `D_BIT` … `X_BIT`,
-rather than spellings a program must supply itself.
+The leftmost exception an instruction raises whose enable bit (below) is set
+trips to its handler and leaves its event flag alone; every other exception the
+instruction raised ORs its event flag into `rA`, enabled or not — see "User
+trips". Event flags are never cleared automatically. The bit values are the
+predefined symbols `D_BIT` … `X_BIT`, rather than spellings a program must
+supply itself.
 
 | Flag | rA bit | Kind | Raised when |
 | --- | --- | --- | --- |
@@ -438,15 +439,13 @@ rA,$X` with the matching bit set two places left of its event flag. `PUTI`'s
 operand is a single byte, too narrow to reach the enable byte — set a
 register and use the register form of `PUT`.
 
-`TRIP X,Y,Z` always trips, unconditionally, to the handler at `#00`. An
-arithmetic exception trips only when its enable bit is set; instead of the
-event flag, control transfers to a fixed handler address, the predefined
-symbols `D_Handler` … `X_Handler` (`#10` `#20` `#30` `#40` `#50` `#60` `#70`
-`#80`) for `D V W I O U Z X` respectively. An
-instruction that raises several exceptions at once trips to the leftmost
-enabled one, in `D V W I O U Z X` order; every other raised exception whose
-enable bit is clear still sets its event flag, but one that is enabled and
-not leftmost is dropped entirely — no trip, no event flag.
+`TRIP X,Y,Z` always trips, unconditionally, to the handler at `#00`. Each
+arithmetic exception has a fixed handler address, the predefined symbols
+`D_Handler` … `X_Handler` (`#10` `#20` `#30` `#40` `#50` `#60` `#70` `#80`)
+for `D V W I O U Z X` respectively. The leftmost exception an instruction
+raises whose enable bit is set, in `D V W I O U Z X` order, trips and leaves
+its event flag alone; every other exception the instruction raised sets its
+event flag, enabled or not.
 
 A trip — explicit or arithmetic — sets `rB ← $255`, `$255 ← rJ`, `rW` to the
 address of the instruction after the one that trips, and `rX` to `#80000000`

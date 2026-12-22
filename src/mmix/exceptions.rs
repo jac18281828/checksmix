@@ -4,11 +4,11 @@ use super::{MMix, RA_D, RA_I, RA_O, RA_U, RA_V, RA_W, RA_X, RA_Z, SpecialReg};
 
 impl MMix {
     /// Route every bit `flags` raises through rA's enable byte
-    /// (gitraptrip.html "General"; §1 rules 1-2). A raised bit whose enable
-    /// is clear sets its event bit and execution continues normally. The
-    /// leftmost raised bit in `D V W I O U Z X` priority whose enable is set
-    /// instead trips to its handler; any other raised bit that is enabled
-    /// but not leftmost is dropped — no event, no trip.
+    /// (gitraptrip.html "General"; §1 rules 1-2). The leftmost raised bit in
+    /// `D V W I O U Z X` priority whose enable is set trips to its handler
+    /// and leaves its event bit as it was. Every other raised bit sets its
+    /// event bit, enabled or not, even when the trip halts on an unloaded
+    /// vector.
     ///
     /// `op_byte`, `x`, `y`, `z` are the raising instruction's own fields, and
     /// `y_val`/`z_val` its `$Y`/`$Z`, captured by the caller before any
@@ -31,23 +31,10 @@ impl MMix {
             self.advance_pc();
             return true;
         }
-        let enable = (self.get_special(SpecialReg::RA) >> 8) & 0xFF;
-        let mut tripped = None;
-        let mut events = 0u64;
-        for bit in [RA_D, RA_V, RA_W, RA_I, RA_O, RA_U, RA_Z, RA_X] {
-            if flags & bit == 0 {
-                continue;
-            }
-            if tripped.is_none() && enable & bit != 0 {
-                tripped = Some(bit);
-            } else if enable & bit == 0 {
-                events |= bit;
-            }
-        }
-        if events != 0 {
-            let ra = self.get_special(SpecialReg::RA);
-            self.set_special(SpecialReg::RA, ra | events);
-        }
+        let ra = self.get_special(SpecialReg::RA);
+        let armed = flags & (ra >> 8) & 0xFF;
+        let tripped = armed.checked_ilog2().map(|position| 1u64 << position);
+        self.set_special(SpecialReg::RA, ra | (flags & !tripped.unwrap_or(0)));
         match tripped {
             Some(bit) => {
                 let (vector, label) = Self::arithmetic_vector(bit);

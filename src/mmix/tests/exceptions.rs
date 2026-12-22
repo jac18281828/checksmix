@@ -191,26 +191,53 @@ fn test_invalid_operation_trips_when_enabled() {
     assert_eq!(mmix.get_special(SpecialReg::RA) & RA_I, 0);
 }
 
-#[test]
-fn test_two_enabled_exceptions_trip_to_the_leftmost_and_drop_the_other_silently() {
+/// Run `FMUL $1,$2,$3` on `y` and `z` with rA preset to `ra` and a handler
+/// loaded at `vector`, returning the PC and rA.
+fn run_fmul(ra: u64, vector: u64, y: f64, z: f64) -> (u64, u64) {
     let mut mmix = MMix::new();
-    load_tetra(&mut mmix, 0x50, 0xFD000000); // O's vector loaded
-    mmix.set_special(SpecialReg::RA, (RA_O << 8) | (RA_X << 8)); // both enabled
+    load_tetra(&mut mmix, vector, 0xFD000000);
+    mmix.set_special(SpecialReg::RA, ra);
     mmix.set_pc(0x100);
-    mmix.set_register(2, f64::MAX.to_bits());
-    mmix.set_register(3, f64::MAX.to_bits());
-    mmix.write_tetra(0x100, 0x10010203); // FMUL $1,$2,$3 overflows (raises O and X)
-
+    mmix.set_register(2, y.to_bits());
+    mmix.set_register(3, z.to_bits());
+    mmix.write_tetra(0x100, 0x10010203);
     assert!(mmix.execute_instruction());
+    (mmix.get_pc(), mmix.get_special(SpecialReg::RA))
+}
+
+#[test]
+fn test_two_enabled_exceptions_trip_to_the_leftmost_and_record_the_other() {
+    let enables = (RA_O | RA_X) << 8;
     assert_eq!(
-        mmix.get_pc(),
-        0x50,
-        "trips to O, the leftmost enabled exception"
+        run_fmul(enables, 0x50, f64::MAX, f64::MAX),
+        (0x50, enables | RA_X)
     );
+}
+
+#[test]
+fn test_enabled_underflow_trips_and_records_the_enabled_inexact() {
+    let enables = (RA_U | RA_X) << 8;
     assert_eq!(
-        mmix.get_special(SpecialReg::RA) & 0xFF,
-        0,
-        "O tripped and X was enabled but not leftmost: neither sets an event bit"
+        run_fmul(enables, 0x60, f64::MIN_POSITIVE, f64::MIN_POSITIVE),
+        (0x60, enables | RA_X)
+    );
+}
+
+#[test]
+fn test_trip_keeps_earlier_events_and_rounding_mode() {
+    let kept = ((RA_O | RA_X) << 8) | RA_D | RA_O | (1 << RA_ROUND_SHIFT);
+    assert_eq!(
+        run_fmul(kept, 0x50, f64::MAX, f64::MAX),
+        (0x50, kept | RA_X)
+    );
+}
+
+#[test]
+fn test_only_a_later_exception_enabled_trips_it_and_records_the_earlier_one() {
+    let enables = RA_X << 8;
+    assert_eq!(
+        run_fmul(enables, 0x80, f64::MAX, f64::MAX),
+        (0x80, enables | RA_O)
     );
 }
 
