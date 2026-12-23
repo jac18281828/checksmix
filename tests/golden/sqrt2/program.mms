@@ -9,16 +9,21 @@
 % about 32 decimal digits.
 %
 % Second, FSQRT under each of rA's four rounding modes, whose results are
-% the two adjacent numbers that bracket the root.
+% the two adjacent numbers that bracket the root. The root of 2 is
+% nearer its upper neighbor, so near agrees with up; the root of 3 is
+% nearer its lower one, so near agrees with down. Together they tell
+% near from every other mode.
 %
 % rA's X bit is set by any inexact operation. Clearing rA before the
-% steps that must be exact, and printing it after them, shows they were.
+% partial products, and printing it after the product and after the
+% residual, shows that no step in between rounded.
 %
 % Arguments travel in the globals Arg0 and Arg1; any call may overwrite
 % them. Every value prints as 16 hex digits.
 
 One     GREG    #3FF0000000000000       % 1.0
 Two     GREG    #4000000000000000       % 2.0
+Three   GREG    #4008000000000000       % 3.0
 Four    GREG    #4010000000000000       % 4.0
 Split   GREG    #41A0000002000000       % 2^27 + 1
 Eps     GREG    #3E10000000000000       % 2^-30
@@ -52,12 +57,15 @@ NewLine BYTE    10,0
 Digits  BYTE    "0123456789ABCDEF"
         LOC     #10C0
 HexBuf  BYTE    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        LOC     #10E0
+Fsqrt3  BYTE    "fsqrt 3 ",0
 
         LOC     #100
 % ====================================================
-% Newton. Convergence is quadratic: once two iterates agree within
-% 2^-29, the later one is as good as this precision allows, so FEQLE's
-% tolerance rE = 2^-30 (doubled by the exponent of x) ends the loop.
+% Newton. Each step about doubles the number of correct digits: once x
+% and the previous x agree within 2^-29, another step cannot improve x,
+% so FEQLE's tolerance rE = 2^-30 (doubled by the exponent of x) ends the
+% loop.
 % $0 = x, $1 = the previous x.
 % ====================================================
 Main    PUT     rA,0                    % round to nearest, no events
@@ -136,12 +144,17 @@ Step    SET     $1,$0
         PUSHJ   $10,PutFlags
 
 % ====================================================
-% FSQRT of 2, inexact, then of 4, exact, in each mode. $0 = mode.
+% FSQRT of 2 and 3, inexact, then of 4, exact, in each mode. $0 = mode.
 % ====================================================
         SET     $0,0
 NextMode GETA   $255,Fsqrt2
         TRAP    0,Fputs,StdOut
         SET     Arg0,Two
+        SET     Arg1,$0
+        PUSHJ   $10,Root
+        GETA    $255,Fsqrt3
+        TRAP    0,Fputs,StdOut
+        SET     Arg0,Three
         SET     Arg1,$0
         PUSHJ   $10,Root
         GETA    $255,Fsqrt4
