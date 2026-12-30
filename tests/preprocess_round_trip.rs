@@ -45,6 +45,16 @@ fn included_name(operand: &str) -> &str {
     name.unwrap()
 }
 
+/// Whether `line` holds a statement or a fault: past blanks and byte order
+/// marks, it opens with a letter or a digit of any script, an emoji, `:` or
+/// `_`.
+fn holds_statement(line: &str) -> bool {
+    line.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')
+        .starts_with(|c: char| {
+            c.is_alphanumeric() || matches!(c, ':' | '_') || pest::unicode::EMOJI_PRESENTATION(c)
+        })
+}
+
 /// Every line of `path` that is no blank, comment or `INCLUDE`, with the lines
 /// each `INCLUDE` names in its place.
 fn statement_lines(path: &Path, read: &impl Fn(&Path) -> io::Result<String>) -> Vec<Line> {
@@ -56,8 +66,7 @@ fn statement_lines(path: &Path, read: &impl Fn(&Path) -> io::Result<String>) -> 
         if let Some(operand) = content.strip_prefix("INCLUDE ") {
             let included = path.with_file_name(included_name(operand));
             lines.extend(statement_lines(&included, read));
-        } else if content.starts_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, ':' | '_'))
-        {
+        } else if holds_statement(line) {
             lines.push((path.to_path_buf(), index + 1, line.to_string()));
         }
     }

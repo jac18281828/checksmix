@@ -1,6 +1,7 @@
 //! The [`Preprocessor`] every front end reads source through: `INCLUDE`
 //! expansion, line directives and dropped lines.
 
+use super::names::{self, Opening};
 use std::io::{self, Write};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
@@ -21,11 +22,12 @@ const MAX_INCLUDE_DEPTH: usize = 200;
 /// MMIXAL source as the assembler reads it: the lines it parses, in assembly
 /// order, each with the file, line and column it came from.
 ///
-/// It drops whole-line comments, blank lines, expanded `INCLUDE` lines and line
-/// directives. A line directive, `# 13 "foo.mms"` or `# 13:5 "foo.mms"`, gives
-/// the line after it that file, line and column.
-/// [`Preprocessor::write_to`] prints the lines with the directives that keep
-/// their positions, so the printed text assembles as the original files do.
+/// It drops blank lines, expanded `INCLUDE` lines, line directives and
+/// whole-line comments, save those the assembler warns of or rejects. A line
+/// directive, `# 13 "foo.mms"` or `# 13:5 "foo.mms"`, gives the line after it
+/// that file, line and column. [`Preprocessor::write_to`] prints the lines with
+/// the directives that keep their positions, so the printed text assembles as
+/// the original files do.
 ///
 /// ```
 /// use checksmix::{MMixAssembler, Preprocessor};
@@ -214,7 +216,9 @@ impl Preprocessor {
     /// directory, the first against `base_dir`, and `read` supplies its text.
     /// A quoted path ends at its closing quote and an unquoted one at the first
     /// blank or `%`. The rest of the line is a comment, but a `;` after the
-    /// path fails as a file that cannot be read.
+    /// path fails as a file that cannot be read. An `INCLUDE` behind an
+    /// invisible character includes nothing, and the assembler rejects its
+    /// line.
     ///
     /// Returns whether the source, or anything it includes, held more than
     /// blanks.
@@ -490,12 +494,11 @@ fn line_count(text: &str) -> usize {
     newlines + usize::from(!text.ends_with('\n'))
 }
 
-/// Whether a line's first nonblank character marks it as a comment: anything
-/// but an ASCII letter, a digit, `:` or `_`.
+/// Whether a line is a comment the assembler says nothing of: it opens with no
+/// name, ASCII digit or `:`, past invisible characters too, and no operation
+/// follows a first word outside ASCII.
 fn is_comment(content: &str) -> bool {
-    content
-        .trim_start_matches([' ', '\t', '\r'])
-        .starts_with(|c: char| !(c.is_ascii_alphanumeric() || c == ':' || c == '_'))
+    matches!(names::opening(content), Opening::Comment)
 }
 
 /// The line, column and name a line directive gives, or `None` for any other
@@ -559,10 +562,11 @@ fn write_directive<W: Write>(
 /// quoted path ends at its closing quote and an unquoted one at the first blank
 /// or `%`; the rest of the line is a comment. An `INCLUDE` line holds one
 /// statement, so a `;` after the path makes the whole operand the path, which
-/// no reader supplies.
+/// no reader supplies. A line with an invisible character in front of `INCLUDE`
+/// names no path, and the assembler rejects it.
 fn include_operand(line: &str) -> Option<String> {
     let (keyword, operand) = line.trim().split_once(char::is_whitespace)?;
-    if keyword != "INCLUDE" {
+    if keyword != "INCLUDE" || matches!(names::opening(line), Opening::Hidden { .. }) {
         return None;
     }
     let operand = operand.trim_start();
@@ -582,7 +586,7 @@ fn include_operand(line: &str) -> Option<String> {
             (path, rest)
         }
     };
-    let path = if rest.trim_start().starts_with(';') {
+    let path = if names::trim_unseen(rest).starts_with(';') {
         operand
     } else {
         path

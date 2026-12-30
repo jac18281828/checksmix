@@ -324,16 +324,20 @@ fn run_places_a_byte_order_mark_prefixed_source_at_its_loc() {
 }
 
 #[test]
-fn run_reads_a_second_byte_order_mark_as_text() {
-    // `bom_bom_loc.mms` opens with two byte order marks; the second is a
-    // stray character on line 1, which makes the line a comment as it does for
-    // `MMixAssembler::new`, so `Main` assembles at 0.
-    let status = checksmix()
+fn run_rejects_a_second_byte_order_mark() {
+    let out = checksmix()
         .args(["run"])
         .arg(fixture("bom_bom_loc.mms"))
-        .status()
+        .output()
         .unwrap();
-    assert_eq!(status.code(), Some(0), "Main must assemble at 0");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "stderr: {stderr}");
+    assert!(
+        stderr.contains(
+            "bom_bom_loc.mms:1:1: syntax error: invisible character U+FEFF before the statement"
+        ),
+        "stderr: {stderr}"
+    );
 }
 
 // ── run all_instructions_test.mms: no leftover debug noise on stderr ─────────

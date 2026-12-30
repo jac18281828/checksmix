@@ -1,12 +1,14 @@
 //! The specification of how the assembler ends a statement and reads a comment.
 //! A document that disagrees with this file is wrong.
 //!
-//! 1. A line whose first nonblank character is not an ASCII letter, a digit, `:`
-//!    or `_` is a comment.
+//! 1. A line whose first nonblank character starts no name and is no ASCII
+//!    digit or `:` is a comment. A name starts with a letter of any language, an
+//!    emoji or `_`, and goes on with those or digits. A comment whose first word
+//!    opens outside ASCII warns when an operation follows that word.
 //! 2. The statement ends at the first blank after its operands. The rest of the
-//!    line is a comment, whatever it holds, `;` included. After a label that has
-//!    no operation, text that cannot be read as an operation or an operand is a
-//!    comment, as in `Loop // top`.
+//!    line is a comment, `;` included, unless an invisible character hides code
+//!    in it. After a label that has no operation, text that cannot be read as an
+//!    operation or an operand is a comment, as in `Loop // top`.
 //! 3. A `;` straight after the operands, blanks allowed, starts another
 //!    statement. A `;` where a statement should start opens a comment.
 //! 4. An operator with blanks on both sides continues the expression. `%` and
@@ -18,11 +20,20 @@
 //!    touch it. So does any other operator between blanks that no operand
 //!    follows.
 //!
-//! "Words after it" means the next nonblank character after the name is
-//! alphanumeric or `_`.
+//! "Words after it" means the next nonblank character after the name is a
+//! visible letter or digit of any script, `_` or an emoji.
+//!
+//! An invisible character is one outside ASCII that Unicode calls white space or
+//! default ignorable, such as a no-break space. One that joins letters or emoji
+//! belongs to a name when it follows a visible character outside ASCII, or
+//! ends a keycap. It is an error in front of a statement, and in front of text
+//! after a label that has no operation. Behind a statement the comment is read
+//! with a blank in its place: when rules 2 to 5 would then read any of it as
+//! code or report an error in it, the line is an error.
 //!
 //! Rules 1 to 3 are Knuth's (*The Art of Computer Programming*, volume 1,
-//! fascicle 1, §1.3.2′). Rules 4 and 5 are checksmix's own.
+//! fascicle 1, §1.3.2′). Rules 4 and 5 are checksmix's own, and so are the names
+//! outside ASCII, the warning of rule 1 and the invisible characters.
 //!
 //! Each row is a line and its outcome. The assembler reads the line after a
 //! prelude that defines `Base` as 100, `a` as 12 and `b` as 5 and sets the
@@ -46,6 +57,44 @@ const IN_COMMENT: &str = "is read as a comment";
 macro_rules! set1 {
     ($n:literal) => {
         &[0xe3, 0x01, 0x00, $n]
+    };
+}
+
+/// The error for a no-break space in front of a statement, at column `$column`.
+macro_rules! before {
+    ($column:literal) => {
+        concat!(
+            "<row>:5:",
+            $column,
+            ": syntax error: invisible character U+00A0 before the statement; \
+             delete it or type a space"
+        )
+    };
+}
+
+/// The error for a no-break space that hides code, at column `$column`.
+macro_rules! hides {
+    ($column:literal) => {
+        concat!(
+            "<row>:5:",
+            $column,
+            ": syntax error: invisible character U+00A0 hides the code after it; \
+             delete it or type a space"
+        )
+    };
+}
+
+/// The warning for `$word` at column `$column`, a first word an operation
+/// follows.
+macro_rules! lost {
+    ($column:literal, $word:literal) => {
+        concat!(
+            "<row>:5:",
+            $column,
+            ": warning: `",
+            $word,
+            "` cannot be a label, so the rest of the line is a comment"
+        )
     };
 }
 
@@ -105,6 +154,16 @@ fn check(rows: &[(&str, Outcome)]) {
     let faults: Vec<String> = rows
         .iter()
         .filter_map(|(line, expected)| fault(line, expected))
+        .collect();
+    assert!(faults.is_empty(), "\n{}\n", faults.join("\n"));
+}
+
+/// Checks `rows`, in which `~` stands for a no-break space.
+#[track_caller]
+fn check_no_break(rows: &[(&str, Outcome)]) {
+    let faults: Vec<String> = rows
+        .iter()
+        .filter_map(|(line, expected)| fault(&line.replace('~', "\u{a0}"), expected))
         .collect();
     assert!(faults.is_empty(), "\n{}\n", faults.join("\n"));
 }
@@ -329,6 +388,214 @@ fn a_name_with_words_after_it_warns() {
         (
             "x GREG 5 - later words\nlater SWYM",
             Fails("Undefined symbol: later"),
+        ),
+    ]);
+}
+
+#[test]
+fn a_name_holds_letters_of_any_language_and_emoji() {
+    check(&[
+        ("döngü SET $1,5", Is(set1!(5))),
+        ("şifre SET $1,5", Is(set1!(5))),
+        ("循环 SET $1,5", Is(set1!(5))),
+        ("🎉x SET $1,5", Is(set1!(5))),
+        ("👩‍💻 SET $1,5", Is(set1!(5))),
+        ("❤️ SET $1,5", Is(set1!(5))),
+        ("می‌روم SET $1,5", Is(set1!(5))),
+        ("ＳＥＴ SET $1,5", Is(set1!(5))),
+        (" JMP 🎉x\n🎉x SWYM", Is(&[0xf0, 0, 0, 1, 0xfd, 0, 0, 0])),
+        (" SET $1,5 şifre", Is(set1!(5))),
+        ("2Hş SET $1,5", Fails("unknown operation: 2Hş SET $1,5")),
+        (" döngü", Fails("unknown operation: döngü")),
+        (
+            "Loop été",
+            Fails("<row>:5:6: syntax error: unknown operation: Loop été"),
+        ),
+        ("Loop 🎉", Fails("unknown operation: Loop 🎉")),
+        ("Loop ❤ x\n SET $1,5", Is(set1!(5))),
+        (" SET $1,5; été yük", Fails("unknown operation: été yük")),
+        (" HALT 🎉", Is(&[0, 0, 0, 0])),
+        (" TRAP şifre", Fails("Undefined symbol: şifre")),
+    ]);
+}
+
+#[test]
+fn rule_5_reads_a_name_in_any_script() {
+    check(&[
+        (
+            " SET $1,5 + şifre",
+            Fails("<row>:5:13: Undefined symbol: şifre"),
+        ),
+        (" SET $1,5 + 🎉", Fails("Undefined symbol: 🎉")),
+        (
+            " SET $1,5 - done 🎉",
+            Warns(
+                set1!(5),
+                "`- done` is read as a comment: `done` is not defined",
+            ),
+        ),
+        (" SET $1, a - b şifre", Warns(set1!(7), IN_EXPRESSION)),
+        (" SET $1, a - b 🎉", Warns(set1!(7), IN_EXPRESSION)),
+        (" SET $1,5 - done \u{3164}", Fails("Undefined symbol: done")),
+        (" SET $1,5 - done \u{115f}", Fails("Undefined symbol: done")),
+    ]);
+}
+
+#[test]
+fn a_line_that_opens_with_another_visible_character_is_a_comment() {
+    check(&[
+        ("─────", Is(&[])),
+        ("• note", Is(&[])),
+        ("— note", Is(&[])),
+        ("“quoted”", Is(&[])),
+        ("… more", Is(&[])),
+        ("→ next", Is(&[])),
+        ("  → next", Is(&[])),
+        ("✔ done", Is(&[])),
+        ("❤ note", Is(&[])),
+    ]);
+}
+
+#[test]
+fn such_a_comment_warns_when_an_operation_follows_its_first_word() {
+    check_no_break(&[
+        ("→x SET $1,5", Warns(&[], lost!(1, "→x"))),
+        ("∑ SET $1,5", Warns(&[], lost!(1, "∑"))),
+        ("• SET $1,5", Warns(&[], lost!(1, "•"))),
+        ("❤ SET $1,5", Warns(&[], lost!(1, "❤"))),
+        ("─── HALT ───", Warns(&[], lost!(1, "───"))),
+        ("  →x SET $1,5", Warns(&[], lost!(3, "→x"))),
+        ("→x~SET $1,5", Warns(&[], lost!(1, "→x"))),
+        ("→x INCLUDE lib.mms", Warns(&[], lost!(1, "→x"))),
+        ("→x INCLUDED lib.mms", Is(&[])),
+        ("~→x SET $1,5", Warns(&[], lost!(2, "→x"))),
+        (" SET $1,5; →x SET $2,6", Warns(set1!(5), lost!(12, "→x"))),
+        ("% → SET $1,5", Is(&[])),
+        ("→x note SET $1,5", Is(&[])),
+        (" SET $1,5;; →x SET $2,6", Is(set1!(5))),
+        ("; →x SET $2,6", Is(&[])),
+        (" SET $1,5 →x SET $2,6", Is(set1!(5))),
+        ("Loop → top\n SET $1,5", Is(set1!(5))),
+    ]);
+    check(&[
+        ("→x \u{200b}SET $1,5", Warns(&[], lost!(1, "→x"))),
+        ("→x\u{a0}\u{200d} SET $1,5", Warns(&[], lost!(1, "→x"))),
+        ("→x INCLUDE\u{200d} lib.mms", Warns(&[], lost!(1, "→x"))),
+        ("→x INCLUDE; lib.mms", Warns(&[], lost!(1, "→x"))),
+    ]);
+}
+
+#[test]
+fn an_invisible_character_in_front_of_a_statement_is_an_error() {
+    check_no_break(&[
+        ("~SET $1,5", Fails(before!(1))),
+        ("  ~ SET $1,5", Fails(before!(3))),
+        ("~döngü SWYM", Fails(before!(1))),
+        ("~2H SWYM", Fails(before!(1))),
+        ("~:x SWYM", Fails(before!(1))),
+        ("~INCLUDE lib.mms", Fails(before!(1))),
+        (" SET $1,5;~SET $2,6", Fails(before!(11))),
+        (" SET $1,5 ;~ SET $2,6", Fails(before!(12))),
+        ("Loop ~SET $1,5", Fails(before!(6))),
+        ("Loop~SET $1,5", Fails(before!(5))),
+        ("Loop ~note", Fails(before!(6))),
+        ("~", Is(&[])),
+        ("~% note", Is(&[])),
+        ("~; SET $1,5", Is(&[])),
+        ("~─────", Is(&[])),
+    ]);
+    check(&[
+        ("\u{3000} \u{a0}", Is(&[])),
+        ("\u{200b}", Is(&[])),
+        (
+            "\u{200b}SET $1,5",
+            Fails("invisible character U+200B before"),
+        ),
+        (
+            "\u{3000}SET $1,5",
+            Fails("invisible character U+3000 before"),
+        ),
+        (
+            "\u{feff}SET $1,5",
+            Fails("invisible character U+FEFF before"),
+        ),
+    ]);
+}
+
+#[test]
+fn an_invisible_character_that_hides_code_behind_a_statement_is_an_error() {
+    check_no_break(&[
+        ("TRAP ~0,1,2", Fails(hides!(6))),
+        ("GREG ~5", Fails(hides!(6))),
+        ("TRAP ~note", Fails(hides!(6))),
+        ("BYTE 1 ~,2", Fails(hides!(8))),
+        ("BYTE 1 , ~2", Fails(hides!(10))),
+        ("TRAP 0 ,~1,2", Fails(hides!(9))),
+        ("SET $1,5 ~+ 3", Fails(hides!(10))),
+        ("SET $1,5 +~ 3", Fails(hides!(11))),
+        ("SET $1,5 + ~3", Fails(hides!(12))),
+        ("SET $1,5 ~; SET $2,6", Fails(hides!(10))),
+        ("SET $1,5 ~; 7", Fails(hides!(10))),
+        ("Loop ~(x)", Fails(hides!(6))),
+        ("Loop ~$1", Fails(hides!(6))),
+        ("Loop ~; SET $2,6", Fails(hides!(6))),
+        ("SET $1,5 ~- done", Fails(hides!(10))),
+        ("SET $1,5 ~+ a here", Fails(hides!(10))),
+        ("x IS 5 ~- later words\nlater SWYM", Fails(hides!(8))),
+        ("SET $1,5 ~- later words\nlater SWYM", Fails(hides!(10))),
+        ("BSPEC ~5", Fails(hides!(7))),
+        ("PREFIX ~foo:", Fails(hides!(8))),
+        ("UNSAVE ~1,$2", Fails(hides!(8))),
+        ("SAVE ~$1,0", Fails(hides!(6))),
+        ("SET ~$1,5", Fails(hides!(5))),
+        ("SET~$1,5", Fails(hides!(4))),
+        ("SAVE~$1,0", Fails(hides!(5))),
+        ("BSPEC~5", Fails(hides!(6))),
+        ("PREFIX~foo:", Fails(hides!(7))),
+        ("Loop~SET $1,5", Fails(before!(5))),
+        ("SAVE ~% note", Fails("unknown operation: SAVE")),
+    ]);
+}
+
+#[test]
+fn an_invisible_character_that_hides_no_code_opens_a_comment() {
+    check_no_break(&[
+        ("SET $1,5 ~- done here", Is(set1!(5))),
+        ("SET $1,5 ~note", Is(set1!(5))),
+        ("SET $1,5 ~, 6", Is(set1!(5))),
+        ("SET $1,5 ~;", Is(set1!(5))),
+        ("LOC 8 ~+8", Is(&[])),
+        ("SET $1,5 note ~; SET $2,6", Is(set1!(5))),
+        ("SET $1,5 % x ~; y", Is(set1!(5))),
+        ("SET $1,5 ~❤️", Is(set1!(5))),
+        ("TRAP ~", Is(&[0, 0, 0, 0])),
+        ("TRAP ~% note", Is(&[0, 0, 0, 0])),
+        ("TRAP ~// note", Is(&[0, 0, 0, 0])),
+        ("HALT ~5", Is(&[0, 0, 0, 0])),
+    ]);
+}
+
+#[test]
+fn an_invisible_character_that_touches_a_statement_keeps_its_message() {
+    check_no_break(&[
+        ("SET $1,~5", Fails("unknown operation: SET $1,")),
+        (
+            "SET $1,5~+ 3",
+            Fails("must be separated from the statement by a blank"),
+        ),
+        (
+            "TRAP~0,1,2",
+            Fails("must be separated from the statement by a blank"),
+        ),
+    ]);
+    check(&[
+        (
+            "HALT\u{200d}",
+            Fails("must be separated from the statement by a blank"),
+        ),
+        (
+            "HALT\u{200c} note",
+            Fails("must be separated from the statement by a blank"),
         ),
     ]);
 }

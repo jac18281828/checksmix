@@ -2461,4 +2461,34 @@ Leaf\tPOP\t0,0
             Some(SymbolType::Constant(100))
         );
     }
+
+    #[test]
+    fn break_print_set_and_delete_take_names_in_any_script() {
+        for name in ["döngü", "循环", "🎉x", "👩‍💻", "❤️", "می‌روم"] {
+            let source = format!(
+                "\tLOC\t#100\n{name}sınır\tIS\t10\n{name}sayaç\tGREG\t0\n\
+                 Main\tSET\t$1,1\n{name}\tSET\t$2,{name}sınır\n\tTRAP\t0,Halt,0\n"
+            );
+            let asm = assemble(&source, "names.mms");
+            let target = asm.labels().get(name).copied().expect("label");
+            let mut dbg = Debugger::load(asm);
+            let mut run = |line: String| {
+                dbg.execute(parse_command(&line).expect("command"))
+                    .join("\n")
+            };
+
+            assert_eq!(
+                run(format!("break {name}")),
+                format!("Breakpoint set at 0x{target:x} ({name})")
+            );
+            assert_eq!(run(format!("print {name}")), target.to_string());
+            assert_eq!(run(format!("print {name}sınır")), "10");
+            assert_eq!(run(format!("set {name}sayaç 7")), "$254 = 7");
+            assert_eq!(run(format!("print {name}sayaç")), "7");
+            assert_eq!(
+                run(format!("delete {name}")),
+                format!("Deleted breakpoint at 0x{target:x} ({name})")
+            );
+        }
+    }
 }

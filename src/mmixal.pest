@@ -4,19 +4,52 @@
 WHITESPACE = _{ " " | "\t" | "\r" }
 COMMENT = _{ "%" ~ (!"\n" ~ ANY)* }
 
-// A keyword ends where an identifier could not continue: the complement of
-// an identifier's continuation set (ASCII_ALPHANUMERIC or '_'). Every
-// mnemonic and directive rule closes with it, which keeps the two
-// definitions in step.
-word_end = _{ !(ASCII_ALPHANUMERIC | "_") }
+// A name starts with a letter of any language, an emoji or '_', and goes on
+// with those, digits and the characters that join emoji and spell words. An
+// emoji is a character that shows as a colour picture. An invisible character
+// belongs to a name only behind a visible one outside ASCII, so none turns a
+// mnemonic into a name; a keycap's U+FE0F may also follow ASCII. ASCII is
+// tested first, so the Unicode tables serve only a character outside it.
+// XID_CONTINUE holds the joiners U+200C and U+200D, so the alternative that
+// joins U+200D to a picture comes first.
+emoji = _{ EMOJI_PRESENTATION | EXTENDED_PICTOGRAPHIC ~ &("\u{FE0F}" | EMOJI_MODIFIER) }
+name_joiner = _{
+    "\u{200D}" ~ EXTENDED_PICTOGRAPHIC
+  | '\u{E0020}'..'\u{E007F}'
+  | &DEFAULT_IGNORABLE_CODE_POINT ~ XID_CONTINUE
+}
+name_start = _{
+    ASCII_ALPHA
+  | "_"
+  | !ASCII ~ !DEFAULT_IGNORABLE_CODE_POINT ~ (XID_START | emoji) ~ name_joiner*
+}
+name_continue = _{
+    ASCII_ALPHANUMERIC
+  | "_"
+  | !ASCII ~ (
+        "\u{FE0F}\u{20E3}"
+      | !DEFAULT_IGNORABLE_CODE_POINT ~ (XID_CONTINUE | emoji | "\u{20E3}")
+    ) ~ name_joiner*
+}
+
+name_opener = @{ name_start }
+directive_word = @{
+    directive_byte | directive_wyde | directive_tetra | directive_octa
+  | directive_loc | directive_is | directive_greg | directive_prefix
+  | directive_local | directive_bspec | directive_espec | "INCLUDE" ~ word_end
+}
+
+// A keyword ends where a name could not continue. Every mnemonic and directive
+// rule closes with it, which keeps the two definitions in step.
+word_end = _{ &(" " | "\t") | !name_continue }
 
 // Identifier that may carry a leading ':' marking a global (linkage-visible)
 // symbol, and interior ':'s qualifying it (`Foo:Bar`). A colon counts as
-// part of the name only when an identifier character follows it; a colon
-// with whitespace or end of line after it is `label_def`'s own trailing
-// separator, never absorbed here -- so `Main: SET $1,0` still names `Main`
-// while `Main:SET $1,0` reads `Main:SET` as one symbol.
-global_id_part = @{ (ASCII_ALPHA | "_") ~ (ASCII_ALPHANUMERIC | "_")* }
+// part of the name only when a name follows it; a colon with whitespace or
+// end of line after it is `label_def`'s own trailing separator, never absorbed
+// here -- so `Main: SET $1,0` still names `Main` while `Main:SET $1,0` reads
+// `Main:SET` as one symbol.
+global_id_part = @{ name_start ~ name_continue* }
 global_id = @{ ":"? ~ global_id_part ~ (":" ~ global_id_part)* }
 
 // A decimal digit followed by `H` names a local label; `B`/`F` reference the
@@ -70,7 +103,7 @@ group_primary = {
 }
 
 // Identifiers (kept for backward compatibility in some contexts)
-identifier = @{ (ASCII_ALPHA | "_") ~ (ASCII_ALPHANUMERIC | "_")* }
+identifier = @{ name_start ~ name_continue* }
 
 // Label definition: identifier (optionally global, with leading ':')
 // optionally followed by a trailing colon (legacy MMIXAL syntax).
@@ -97,7 +130,7 @@ directive_espec = @{ "ESPEC" ~ word_end }
 // PREFIX text is prepended verbatim, so PREFIX foo: makes bar define
 // foo:bar (PREFIX foo would give foobar); PREFIX : resets to the root
 // namespace.
-prefix_arg = @{ (ASCII_ALPHA | "_" | ":") ~ (ASCII_ALPHANUMERIC | "_" | ":")* }
+prefix_arg = @{ (name_start | ":") ~ (name_continue | ":")* }
 
 // A data directive's list mirrors `expr`/`term`/`primary` and `group*`,
 // with one addition: a string may stand wherever a `data_primary` stands,

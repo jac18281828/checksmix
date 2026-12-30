@@ -11,6 +11,7 @@ mod expressions;
 mod grammar;
 mod instructions;
 mod location;
+mod names;
 mod operands;
 mod passes;
 mod preprocess;

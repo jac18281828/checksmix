@@ -3,6 +3,7 @@
 use super::MMixAssembler;
 use super::MMixalParser;
 use super::Rule;
+use super::names::{self, Opening};
 
 /// A byte offset in the piece being walked, with the line and column of the
 /// source there.
@@ -165,11 +166,7 @@ impl MMixAssembler {
         source: &str,
         base_offset: usize,
     ) -> String {
-        let sub_pos = match error.location {
-            pest::error::InputLocation::Pos(p) => p,
-            pest::error::InputLocation::Span((s, _)) => s,
-        };
-        let (line, col) = self.position_at(source, base_offset + sub_pos);
+        let (line, col) = self.position_at(source, base_offset + names::error_offset(error));
         let filename = &self.current_filename;
         let expected_msg = Self::describe_expected(&error.variant);
         format!("{filename}:{line}:{col}: syntax error: expected {expected_msg}")
@@ -255,16 +252,17 @@ impl MMixAssembler {
         segment.len()
     }
 
-    /// Whether `text` opens as a symbol or a number does: with an ASCII
-    /// letter, a digit or `_`.
+    /// Whether `text` opens as a symbol or a number does: with a name or an
+    /// ASCII digit.
     fn opens_with_symbol(text: &str) -> bool {
-        text.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        text.starts_with(|c: char| c.is_ascii_digit()) || names::opens_name(text)
     }
 
-    /// Whether `text` opens with words: a letter or a digit of any script, or
-    /// `_`.
+    /// Whether `text` opens with words: a visible letter or digit of any
+    /// script, `_` or an emoji.
     pub(super) fn opens_with_words(text: &str) -> bool {
-        text.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+        text.starts_with(|c: char| (c.is_alphanumeric() && !names::can_hide(c)) || c == '_')
+            || names::opens_name(text)
     }
 
     /// Whether `text` could begin an operation or an operand: a word, `:`,
@@ -289,27 +287,31 @@ impl MMixAssembler {
         format!("{filename}:{line}:{col}: syntax error: unknown operation: {statement}")
     }
 
-    /// Checks `pair`, the text past the last statement of a line. It is a
-    /// comment unless it abuts the statement, or unless it stands where a
-    /// statement starts, after a `;` or with no statement ahead, and opens with
-    /// a word or `:`.
+    /// Checks `pair`, the text past the last statement of a line, which starts
+    /// at byte `statement` of `source`. It is a comment unless it abuts the
+    /// statement or hides code behind an invisible character, or unless it
+    /// stands where a statement starts, after a `;` or with no statement ahead,
+    /// and opens with a name, a digit or `:`, past invisible characters too.
     pub(super) fn check_remark(
         &self,
         pair: &pest::iterators::Pair<Rule>,
         source: &str,
-        has_statement: bool,
+        statement: Option<usize>,
     ) -> Result<(), String> {
         let text = pair.as_str();
         let mut start = pair.as_span().start();
         let end = pair.as_span().end();
         if let Some(after) = text.strip_prefix(';') {
-            if !has_statement {
+            if statement.is_none() {
                 return Ok(());
             }
             start = end - after.trim_start_matches([' ', '\t', '\r']).len();
-        } else if has_statement {
-            if text.is_empty() || matches!(source.as_bytes()[start - 1], b' ' | b'\t') {
+        } else if let Some(statement) = statement {
+            if text.is_empty() {
                 return Ok(());
+            }
+            if matches!(source.as_bytes()[start - 1], b' ' | b'\t') {
+                return self.reject_hidden_code(pair, source, statement);
             }
             let (line, col) = self.position(pair);
             return Err(format!(
@@ -318,23 +320,142 @@ impl MMixAssembler {
                 self.current_filename
             ));
         }
-        let statement = &source[start..end];
-        if Self::opens_with_symbol(statement) || statement.starts_with(':') {
-            let (line, col) = self.position_at(source, start);
-            return Err(Self::unknown_operation_error(
-                statement,
-                &self.current_filename,
-                line,
-                col,
-            ));
+        self.reject_statement(source, start, &source[start..end])
+    }
+
+    /// Rejects `text`, at byte `start` of `source` where a statement starts,
+    /// when it opens as a statement, past invisible characters too.
+    fn reject_statement(&self, source: &str, start: usize, text: &str) -> Result<(), String> {
+        match names::opening(text) {
+            Opening::Statement => {
+                let (line, col) = self.position_at(source, start);
+                Err(Self::unknown_operation_error(
+                    text,
+                    &self.current_filename,
+                    line,
+                    col,
+                ))
+            }
+            Opening::Hidden { at, character } => {
+                Err(self.hidden_statement_error(source, start + at, character))
+            }
+            Opening::LostOperation { .. } | Opening::Comment => Ok(()),
         }
-        Ok(())
+    }
+
+    /// The error for the invisible `character` at byte `offset` of `source`,
+    /// in front of a statement.
+    fn hidden_statement_error(&self, source: &str, offset: usize, character: char) -> String {
+        self.invisible_error(source, offset, character, "before the statement")
+    }
+
+    /// The error for the invisible `character` at byte `offset` of `source`,
+    /// behind a statement and in front of code.
+    fn hidden_code_error(&self, source: &str, offset: usize, character: char) -> String {
+        self.invisible_error(source, offset, character, "hides the code after it")
+    }
+
+    fn invisible_error(&self, source: &str, offset: usize, character: char, fault: &str) -> String {
+        let (line, col) = self.position_at(source, offset);
+        format!(
+            "{}:{line}:{col}: syntax error: invisible character U+{:04X} {fault}; \
+             delete it or type a space",
+            self.current_filename,
+            u32::from(character)
+        )
+    }
+
+    /// Rejects `remark`, the comment behind the statement that starts at byte
+    /// `start` of `source`, when an invisible character in it hides code: with
+    /// a blank in place of each one, the line reads more than it does or
+    /// reports an error.
+    pub(super) fn reject_hidden_code(
+        &self,
+        remark: &pest::iterators::Pair<Rule>,
+        source: &str,
+        start: usize,
+    ) -> Result<(), String> {
+        let text = remark.as_str();
+        if text.starts_with(';') {
+            return Ok(());
+        }
+        let Some((blanked, at, character)) = names::blank_invisibles(text) else {
+            return Ok(());
+        };
+        let before = &source[start..remark.as_span().start()];
+        let statement_end = before.trim_end_matches([' ', '\t', '\r']).len();
+        if !self.reads_code(&format!("{before}{blanked}"), statement_end) {
+            return Ok(());
+        }
+        let offset = remark.as_span().start() + at;
+        Err(self.hidden_code_error(source, offset, character))
+    }
+
+    /// Whether `line` reads past its first statement, whose text ends at byte
+    /// `end`: as an operand, an operator's operand or another statement, or as
+    /// an error.
+    fn reads_code(&self, line: &str, end: usize) -> bool {
+        use pest::Parser;
+
+        let Ok(mut parsed) = MMixalParser::parse(Rule::line, line) else {
+            return true;
+        };
+        let mut pairs = parsed
+            .next()
+            .into_iter()
+            .flat_map(pest::iterators::Pair::into_inner);
+        let Some(statement) = pairs.next() else {
+            return false;
+        };
+        let remark = match pairs.next() {
+            Some(pair) if pair.as_rule() != Rule::remark => return true,
+            pair => pair,
+        };
+        let read = Self::last_branch(statement.clone())
+            .last()
+            .map_or(0, |leaf| leaf.as_span().end());
+        if read > end {
+            return self.reads_operand(line, end, statement);
+        }
+        let Some(remark) = remark.filter(|remark| !remark.as_str().is_empty()) else {
+            return false;
+        };
+        if let Some(after) = remark.as_str().strip_prefix(';') {
+            return matches!(names::opening(after), Opening::Statement);
+        }
+        Self::statement_is_label_only(&statement)
+            && !statement
+                .into_inner()
+                .next()
+                .is_some_and(|label| Self::lone_label_takes(&label, &remark, line))
+    }
+
+    /// Whether `statement`, which reads past byte `end` of `line`, takes an
+    /// operand there: any but the undefined name with words after it that
+    /// opens a comment.
+    fn reads_operand(
+        &self,
+        line: &str,
+        end: usize,
+        statement: pest::iterators::Pair<Rule>,
+    ) -> bool {
+        match Self::last_worded_name(statement) {
+            Some([operator, _, name])
+                if line
+                    .get(end..operator.as_span().start())
+                    .is_some_and(|between| between.trim().is_empty()) =>
+            {
+                self.is_defined(name.as_str())
+            }
+            _ => true,
+        }
     }
 
     /// Checks a label with no operation against `remark`, the text past it when
     /// no `;` follows the label. That text is a comment when a blank precedes
-    /// it, the line has a label field, the label names no mnemonic or directive
-    /// and the text could begin neither an operation nor an operand.
+    /// it, the line has a label field, the label names no mnemonic or directive,
+    /// the text could begin neither an operation nor an operand and no
+    /// invisible character in it hides code.
     pub(super) fn check_lone_label(
         &self,
         label_pair: &pest::iterators::Pair<Rule>,
@@ -347,8 +468,15 @@ impl MMixAssembler {
             && !remark.as_str().is_empty()
             && !remark.as_str().starts_with(';')
         {
+            if let Some(err) = self.hidden_operand_error(label_pair, remark, source) {
+                return Err(err);
+            }
+            if let Opening::Hidden { at, character } = names::opening(remark.as_str()) {
+                let offset = remark.as_span().start() + at;
+                return Err(self.hidden_statement_error(source, offset, character));
+            }
             if !indented && Self::lone_label_takes(label_pair, remark, source) {
-                return Ok(());
+                return self.reject_hidden_code(remark, source, segment_start);
             }
             return self.diagnose_unrecognized_opcode(remark, source, segment_start);
         }
@@ -358,7 +486,38 @@ impl MMixAssembler {
         if indented {
             return Err(self.indented_bare_label_error(label_pair, source, segment_start));
         }
-        remark.map_or(Ok(()), |remark| self.check_remark(remark, source, true))
+        remark.map_or(Ok(()), |remark| {
+            self.check_remark(remark, source, Some(segment_start))
+        })
+    }
+
+    /// The error for an invisible character between `label_pair`, which names
+    /// a mnemonic or a directive, and the operand that opens `remark`.
+    fn hidden_operand_error(
+        &self,
+        label_pair: &pest::iterators::Pair<Rule>,
+        remark: &pest::iterators::Pair<Rule>,
+        source: &str,
+    ) -> Option<String> {
+        let text = remark.as_str();
+        let (at, character) = names::first_invisible(text)?;
+        if Self::names_no_keyword(label_pair)
+            || !Self::could_begin_operand(names::trim_unseen(text))
+        {
+            return None;
+        }
+        let offset = remark.as_span().start() + at;
+        Some(self.hidden_code_error(source, offset, character))
+    }
+
+    /// Whether the label of `label_pair` is no mnemonic and no directive.
+    fn names_no_keyword(label_pair: &pest::iterators::Pair<Rule>) -> bool {
+        let name = label_pair
+            .clone()
+            .into_inner()
+            .next()
+            .map_or(label_pair.as_str(), |id| id.as_str());
+        name.contains(':') || Self::recognized_keyword_error(name, 0, name, 0).is_none()
     }
 
     /// Whether the label of `label_pair` takes `remark` as its comment.
@@ -367,16 +526,11 @@ impl MMixAssembler {
         remark: &pest::iterators::Pair<Rule>,
         source: &str,
     ) -> bool {
-        let name = label_pair
-            .clone()
-            .into_inner()
-            .next()
-            .map_or(label_pair.as_str(), |id| id.as_str());
         matches!(
             source.as_bytes()[remark.as_span().start() - 1],
             b' ' | b'\t'
         ) && !Self::could_begin_operand(remark.as_str())
-            && (name.contains(':') || Self::recognized_keyword_error(name, 0, name, 0).is_none())
+            && Self::names_no_keyword(label_pair)
     }
 
     /// The last operator of `statement` and the operand it takes.
@@ -515,6 +669,35 @@ impl MMixAssembler {
         }
     }
 
+    /// Warns, at the first word of a comment that stands where a statement
+    /// starts, when an operation follows that word. `remark` is the text past a
+    /// line's last statement, when it has one.
+    pub(super) fn warn_about_lost_operation(
+        &mut self,
+        remark: &pest::iterators::Pair<Rule>,
+        behind_statement: bool,
+    ) {
+        let text = remark.as_str();
+        let comment = match (text.strip_prefix(';'), behind_statement) {
+            (Some(after), true) => after,
+            (None, false) => text,
+            _ => return,
+        };
+        let Opening::LostOperation { at } = names::opening(comment) else {
+            return;
+        };
+        let Some(word) = comment[at..].split_whitespace().next() else {
+            return;
+        };
+        let (line, col) = self.position(remark);
+        let before = text.len() - comment.len() + at;
+        self.warn(
+            line,
+            col + text[..before].chars().count(),
+            format!("`{word}` cannot be a label, so the rest of the line is a comment"),
+        );
+    }
+
     /// A bare label whose statement position holds a word naming no
     /// instruction or directive. The diagnosis of that word is one of: an
     /// unclosed group that swallowed a real instruction whole, a known
@@ -615,14 +798,10 @@ impl MMixAssembler {
                 return Some((e, remark_start));
             }
         }
-        if let Err(e) = MMixalParser::parse(Rule::instruction, remark_text) {
-            let pos = match e.location {
-                pest::error::InputLocation::Pos(p) => p,
-                pest::error::InputLocation::Span((s, _)) => s,
-            };
-            if pos > 0 {
-                return Some((e, remark_start));
-            }
+        if let Err(e) = MMixalParser::parse(Rule::instruction, remark_text)
+            && names::error_offset(&e) > 0
+        {
+            return Some((e, remark_start));
         }
         None
     }

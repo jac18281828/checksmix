@@ -7,6 +7,7 @@
 * A line of many statements assembles in time proportional to its length: `checksmix check` on 40,000 instructions joined with `;` takes 0.16 s, from 5.4 s
 
 * Procedure calls run faster: a loop of 20 million calls to a small procedure runs in 0.79 s, from 1.64 s. In `mmixdb`, `set rL` and `set rG` clear the registers they drop at once
+* **Breaking: a name may hold letters of any language and emoji.** A label or other symbol starts with a letter of any language, an emoji or `_`, and goes on with those or digits, so `döngü`, `循环` and `🎉x` are names, where `şifre SET $1,5` was a comment and its instruction vanished without a message. What breaks: a comment line that opens with a word in another script or an emoji needs a `%`, as in `% 🚀 start here`. A foreign word after a lone label or after an operation with an optional operand is no longer a comment. A foreign word or an emoji after a spaced operator, as in `SET $1,5 + été`, is a name. An invisible character, a second byte order mark included, is an error before a statement, and in front of code that follows one. A line that opens with another character outside ASCII, as in `→x SET $1,5`, stays a comment and now warns when an operation follows its first word
 
 0.10.0 (2026-12-26)
 

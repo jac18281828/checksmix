@@ -1,0 +1,6 @@
+# Turkish, Chinese and emoji names label the loops, the data and the
+# subroutine. Each line is a result and its value.
+exit 0
+line toplam 55
+line 阶乘 720
+line 🎉 21

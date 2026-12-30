@@ -411,6 +411,9 @@ fn a_semicolon_after_an_include_path_fails_as_an_unreadable_file() {
         "INCLUDE lib.mms;",
         "INCLUDE lib.mms ; HALT",
         "INCLUDE \"lib.mms\" ; HALT",
+        "INCLUDE lib.mms \u{200B}; HALT",
+        "INCLUDE lib.mms \u{A0}\u{200D} ; HALT",
+        "INCLUDE \"lib.mms\"\u{200B}; HALT",
     ] {
         let err = Preprocessor::new()
             .add_source_with_includes(
@@ -523,23 +526,21 @@ fn an_included_unit_reaches_the_assembler_without_a_byte_order_mark() {
 }
 
 #[test]
-fn a_second_byte_order_mark_is_text_on_every_path() {
+fn a_second_byte_order_mark_is_an_error_on_every_path() {
     let source = format!("{BOM}{BOM}LOC #100\nMain SETL $1,5\n");
-    let mut direct = MMixAssembler::new(&source, "root.mms");
-    direct.parse().unwrap();
 
-    let through_includes = assembled(expand(&source, ""));
+    let direct = MMixAssembler::new(&source, "root.mms").parse();
+    let through_includes = MMixAssembler::from_preprocessor(expand(&source, "")).parse();
 
-    assert_eq!(direct.instructions, through_includes.instructions);
-    assert_eq!(direct.instructions[0].0, 0);
     assert_eq!(
-        direct.source_text("root.mms", 1),
-        Some(&format!("{BOM}LOC #100")[..])
+        direct,
+        Err(
+            "root.mms:1:1: syntax error: invisible character U+FEFF before the statement; \
+             delete it or type a space"
+                .to_string()
+        )
     );
-    assert_eq!(
-        through_includes.source_text("root.mms", 1),
-        direct.source_text("root.mms", 1)
-    );
+    assert_eq!(through_includes, direct);
 }
 
 #[test]

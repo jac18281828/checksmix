@@ -308,6 +308,21 @@ colon, hex digits, comments and strings do not."
     (should (eq (mmix-test--face-at ":Glob\n") 'font-lock-function-name-face))
     (should-not (mmix-test--face-at "\tGlob\n"))))
 
+(ert-deftest mmix-names-hold-letters-of-any-language-and-emoji ()
+  "A name in another script or an emoji is a label where defined and used."
+  (dolist (name '("döngü" "循环" "🎉x" "👩‍💻" "❤️" "‼️" "می‌روم" "🎉1"))
+    (mmix-test--with-buffer (concat "\tJMP\t" name "\n" name "\tSWYM\n")
+      (should (eq (mmix-test--face-at name 1) 'font-lock-function-name-face))
+      (should (eq (mmix-test--face-at name 2) 'font-lock-function-name-face)))))
+
+(ert-deftest mmix-symbols-that-are-no-name-take-no-face ()
+  "A rule of box drawing and a word that opens with an arrow are comments."
+  (mmix-test--with-buffer "─────\n→x\tSET\t$1,5\n→x\n"
+    (should-not (mmix-test--face-at "─────"))
+    (should-not (mmix-test--face-at "→x" 1))
+    (should-not (mmix-test--face-at "x\t"))
+    (should-not (mmix-test--face-at "→x" 2))))
+
 (defun mmix-test--run-rescan ()
   "Run the pending definitions rescan now; return how often it flushed."
   (let* ((timer mmix--definitions-timer)

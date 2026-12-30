@@ -204,16 +204,16 @@ impl MMixAssembler {
         comment_names: &mut Vec<CommentName>,
     ) -> Result<(), String> {
         let line_indented = Self::line_opens_indented(source, line_pair.as_span().start());
-        let mut is_first_statement = true;
+        let mut last_start = None;
         let mut pairs = line_pair.into_inner().peekable();
 
         while let Some(stmt_pair) = pairs.next() {
             if stmt_pair.as_rule() != Rule::statement {
-                self.check_remark(&stmt_pair, source, !is_first_statement)?;
+                self.check_remark(&stmt_pair, source, last_start)?;
                 continue;
             }
-            let indented = std::mem::take(&mut is_first_statement) && line_indented;
             let segment_start = stmt_pair.as_span().start();
+            let indented = last_start.replace(segment_start).is_none() && line_indented;
             let (line, col) = self.position(&stmt_pair);
             self.count_from(&stmt_pair, (line, col));
             if indented
@@ -252,8 +252,10 @@ impl MMixAssembler {
         Ok(())
     }
 
-    /// Pass 2's per-line walk: assembles each statement, then warns of what
-    /// rule 5 settles between the last one and the text past it.
+    /// Pass 2's per-line walk: assembles each statement, rejects a comment
+    /// that hides code now that every name is defined, and warns of what rule
+    /// 5 settles between the last statement and the text past it, and of an
+    /// operation lost in a comment.
     fn second_pass_line(&mut self, line_pair: pest::iterators::Pair<Rule>) -> Result<(), String> {
         let mut last_statement = None;
         for pair in line_pair.into_inner() {
@@ -266,7 +268,14 @@ impl MMixAssembler {
                         .map_err(|e| self.locate_fallback(e, line, col))?;
                 }
                 Rule::remark => {
-                    if let Some(statement) = last_statement.take() {
+                    let statement = last_statement.take();
+                    self.warn_about_lost_operation(&pair, statement.is_some());
+                    if let Some(statement) = statement {
+                        self.reject_hidden_code(
+                            &pair,
+                            pair.get_input(),
+                            statement.as_span().start(),
+                        )?;
                         self.warn_about_comment(statement, &pair);
                     }
                 }

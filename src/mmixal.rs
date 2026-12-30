@@ -985,6 +985,7 @@ mod directives;
 mod expressions;
 mod instructions;
 mod location;
+mod names;
 mod operands;
 mod passes;
 mod preprocess;

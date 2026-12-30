@@ -22,6 +22,9 @@
 ;;     PREFIX) and a trailing `:'.  A decimal digit followed by `H'
 ;;     is a local label instead; `B'/`F' reference the nearest one
 ;;     behind/ahead of it in an operand.
+;;   - A name starts with a letter of any language, an emoji or `_', and
+;;     goes on with those, digits and the characters that join emoji and
+;;     spell words.
 ;;   - Mnemonics and directives match in upper case only; predefined
 ;;     symbols (`rJ', `StdOut', `Fputs', `ROUND_NEAR', ...) are
 ;;     case-sensitive in their own spelling.
@@ -213,6 +216,83 @@ Each is (NAME . MEANING).")
   "Return `instruction', `directive' or nil for WORD."
   (gethash word mmix--keywords))
 
+;;;; Names
+
+(defconst mmix--emoji-presentation
+  '((#x231A . #x231B) (#x23E9 . #x23EC) #x23F0 #x23F3 (#x25FD . #x25FE)
+    (#x2614 . #x2615) (#x2648 . #x2653) #x267F #x2693 #x26A1
+    (#x26AA . #x26AB) (#x26BD . #x26BE) (#x26C4 . #x26C5) #x26CE #x26D4
+    #x26EA (#x26F2 . #x26F3) #x26F5 #x26FA #x26FD #x2705 (#x270A . #x270B)
+    #x2728 #x274C #x274E (#x2753 . #x2755) #x2757 (#x2795 . #x2797) #x27B0
+    #x27BF (#x2B1B . #x2B1C) #x2B50 #x2B55 #x1F004 #x1F0CF #x1F18E
+    (#x1F191 . #x1F19A) (#x1F1E6 . #x1F1FF) #x1F201 #x1F21A #x1F22F
+    (#x1F232 . #x1F236) (#x1F238 . #x1F23A) (#x1F250 . #x1F251)
+    (#x1F300 . #x1F320) (#x1F32D . #x1F335) (#x1F337 . #x1F37C)
+    (#x1F37E . #x1F393) (#x1F3A0 . #x1F3CA) (#x1F3CF . #x1F3D3)
+    (#x1F3E0 . #x1F3F0) #x1F3F4 (#x1F3F8 . #x1F43E) #x1F440
+    (#x1F442 . #x1F4FC) (#x1F4FF . #x1F53D) (#x1F54B . #x1F54E)
+    (#x1F550 . #x1F567) #x1F57A (#x1F595 . #x1F596) #x1F5A4
+    (#x1F5FB . #x1F64F) (#x1F680 . #x1F6C5) #x1F6CC (#x1F6D0 . #x1F6D2)
+    (#x1F6D5 . #x1F6D9) (#x1F6DC . #x1F6DF) (#x1F6EB . #x1F6EC)
+    (#x1F6F4 . #x1F6FC) (#x1F7E0 . #x1F7EB) #x1F7F0 (#x1F90C . #x1F93A)
+    (#x1F93C . #x1F945) (#x1F947 . #x1F9FF) (#x1FA70 . #x1FA7C)
+    (#x1FA80 . #x1FAC6) #x1FAC8 (#x1FACC . #x1FADD) (#x1FADF . #x1FAEB)
+    (#x1FAEF . #x1FAFA))
+  "The characters Unicode shows as colour pictures (Emoji_Presentation).")
+
+(defconst mmix--pictographic
+  '(#xA9 #xAE #x203C #x2049 #x2122 #x2139 (#x2194 . #x2199)
+    (#x21A9 . #x21AA) (#x231A . #x231B) #x2328 #x23CF (#x23E9 . #x23F3)
+    (#x23F8 . #x23FA) #x24C2 (#x25AA . #x25AB) #x25B6 #x25C0
+    (#x25FB . #x25FE) (#x2600 . #x2604) #x260E #x2611 (#x2614 . #x2615)
+    #x2618 #x261D #x2620 (#x2622 . #x2623) #x2626 #x262A (#x262E . #x262F)
+    (#x2638 . #x263A) #x2640 #x2642 (#x2648 . #x2653) (#x265F . #x2660)
+    #x2663 (#x2665 . #x2666) #x2668 #x267B (#x267E . #x267F)
+    (#x2692 . #x2697) #x2699 (#x269B . #x269C) (#x26A0 . #x26A1) #x26A7
+    (#x26AA . #x26AB) (#x26B0 . #x26B1) (#x26BD . #x26BE) (#x26C4 . #x26C5)
+    #x26C8 (#x26CE . #x26CF) #x26D1 (#x26D3 . #x26D4) (#x26E9 . #x26EA)
+    (#x26F0 . #x26F5) (#x26F7 . #x26FA) #x26FD #x2702 #x2705
+    (#x2708 . #x270D) #x270F #x2712 #x2714 #x2716 #x271D #x2721 #x2728
+    (#x2733 . #x2734) #x2744 #x2747 #x274C #x274E (#x2753 . #x2755) #x2757
+    (#x2763 . #x2764) (#x2795 . #x2797) #x27A1 #x27B0 #x27BF
+    (#x2934 . #x2935) (#x2B05 . #x2B07) (#x2B1B . #x2B1C) #x2B50 #x2B55
+    #x3030 #x303D #x3297 #x3299 #x1F004 (#x1F02C . #x1F02F)
+    (#x1F094 . #x1F09F) (#x1F0AF . #x1F0B0) #x1F0C0 (#x1F0CF . #x1F0D0)
+    (#x1F0F6 . #x1F0FF) (#x1F170 . #x1F171) (#x1F17E . #x1F17F) #x1F18E
+    (#x1F191 . #x1F19A) (#x1F1AF . #x1F1E5) (#x1F201 . #x1F20F) #x1F21A
+    #x1F22F (#x1F232 . #x1F23A) (#x1F23C . #x1F23F) (#x1F249 . #x1F25F)
+    (#x1F266 . #x1F321) (#x1F324 . #x1F393) (#x1F396 . #x1F397)
+    (#x1F399 . #x1F39B) (#x1F39E . #x1F3F0) (#x1F3F3 . #x1F3F5)
+    (#x1F3F7 . #x1F3FA) (#x1F400 . #x1F4FD) (#x1F4FF . #x1F53D)
+    (#x1F549 . #x1F54E) (#x1F550 . #x1F567) (#x1F56F . #x1F570)
+    (#x1F573 . #x1F57A) #x1F587 (#x1F58A . #x1F58D) #x1F590
+    (#x1F595 . #x1F596) (#x1F5A4 . #x1F5A5) #x1F5A8 (#x1F5B1 . #x1F5B2)
+    #x1F5BC (#x1F5C2 . #x1F5C4) (#x1F5D1 . #x1F5D3) (#x1F5DC . #x1F5DE)
+    #x1F5E1 #x1F5E3 #x1F5E8 #x1F5EF #x1F5F3 (#x1F5FA . #x1F64F)
+    (#x1F680 . #x1F6C5) (#x1F6CB . #x1F6D2) (#x1F6D5 . #x1F6E5) #x1F6E9
+    (#x1F6EB . #x1F6F0) (#x1F6F3 . #x1F6FF) (#x1F7DC . #x1F7F0)
+    (#x1F80C . #x1F80F) (#x1F848 . #x1F84F) (#x1F85A . #x1F85F)
+    (#x1F888 . #x1F88F) (#x1F8AE . #x1F8AF) (#x1F8BC . #x1F8BF)
+    (#x1F8C2 . #x1F8CF) (#x1F8D9 . #x1F8FF) (#x1F90C . #x1F93A)
+    (#x1F93C . #x1F945) (#x1F947 . #x1F9FF) (#x1FA58 . #x1FA5F)
+    (#x1FA6E . #x1FAFF) (#x1FC00 . #x1FFFD))
+  "The pictures, coloured or not (Extended_Pictographic).")
+
+(defconst mmix--emoji
+  `(or (any ,@mmix--emoji-presentation)
+       (seq (any ,@mmix--pictographic) (any #xFE0F (#x1F3FB . #x1F3FF))))
+  "An emoji, as an `rx' form.")
+
+(defconst mmix--name-start
+  `(or alpha "_" ,mmix--emoji)
+  "What a name starts with, as an `rx' form.")
+
+(defconst mmix--name-continue
+  `(or (seq #x200D (any ,@mmix--pictographic))
+       alnum "_" ,mmix--emoji
+       (any #x200C #x200D #x20E3 (#xE0020 . #xE007F)))
+  "What a name goes on with, as an `rx' form.")
+
 ;;;; Statements
 
 (defconst mmix--standalone-instructions
@@ -236,11 +316,13 @@ Each is (NAME . MEANING).")
 before one is a syntax error.")
 
 (defconst mmix--word-regexp
-  (rx (? ":") (+ (any alnum "_")) (? ":"))
+  (rx-to-string `(seq (? ":") (+ ,mmix--name-continue) (? ":")) t)
   "A word that may stand in a statement's label or operation field.")
 
 (defconst mmix--label-regexp
-  (rx bos (? ":") (any alpha "_") (* (any alnum "_")) (? ":") eos)
+  (rx-to-string `(seq bos (? ":") ,mmix--name-start (* ,mmix--name-continue)
+                      (? ":") eos)
+                t)
   "A label: an optionally global symbol with an optional trailing colon.")
 
 (cl-defstruct (mmix-statement (:constructor mmix--make-statement)
@@ -364,6 +446,8 @@ other label an address.  A label with a trailing colon before one of
     (modify-syntax-entry ?\\ "." table)
     (modify-syntax-entry ?' "." table)
     (modify-syntax-entry ?_ "_" table)
+    (dolist (char '(#x200C #x200D #x203C #x2049))
+      (modify-syntax-entry char "_" table))
     (dolist (char '(?\; ?: ?$ ?# ?@ ?, ?- ?. ?+ ?* ?/ ?< ?> ?& ?| ?= ?~ ?! ??))
       (modify-syntax-entry char "." table))
     table)
@@ -488,7 +572,9 @@ Set the match data `mmix--statement-match-data' describes."
       t)))
 
 (defconst mmix--symbol-regexp
-  (rx (? ":") symbol-start (any alpha "_") (* (any alnum "_")) symbol-end)
+  (rx-to-string `(seq (? ":") symbol-start ,mmix--name-start
+                      (* ,mmix--name-continue) symbol-end)
+                t)
   "A symbol as an operand spells it, with an optional global colon.")
 
 (defun mmix--match-reference (limit)
@@ -507,12 +593,14 @@ Group 1 matches a label naming an address, group 2 one naming a value."
     found))
 
 (defconst mmix--number-regexp
-  (rx (or bol (not (any "$#_" alnum)))
-      (group (? "-")
-             (or (seq "#" (+ xdigit))
-                 (seq "0" (any "xX") (+ xdigit))
-                 (+ digit)))
-      symbol-end)
+  (rx-to-string
+   `(seq (or bol (not (any "$#_" alnum ,@mmix--emoji-presentation)))
+         (group (? "-")
+                (or (seq "#" (+ xdigit))
+                    (seq "0" (any "xX") (+ xdigit))
+                    (+ digit)))
+         symbol-end)
+   t)
   "A numeric literal, as group 1.")
 
 (defconst mmix-font-lock-keywords

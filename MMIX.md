@@ -87,14 +87,16 @@ Here `Loop` is the label, `ADD $1,$1,1` the statement and the rest a comment.
 rules. The first three are Knuth's (*The Art of Computer Programming*, Volume 1,
 Fascicle 1, §1.3.2′) and the last two are checksmix's own.
 
-1. A line whose first nonblank character is not an ASCII letter, a digit, `:`
-   or `_` is a comment, as are `// note` and an indented `* note`. A `#` in
-   column 1 can open a [line directive](#line-directives).
+1. A line whose first nonblank character starts no name and is no ASCII digit or
+   `:` is a comment, as are `// note`, `─────` and an indented `* note`.
+   **Names**, below, says what starts a name. A `#` in column 1 can open a
+   [line directive](#line-directives).
 2. The statement ends at the first blank after its operands. The rest of the
-   line is a comment, whatever it holds, `;` included:
-   `SET $1,5 load five; SET $2,6` sets only `$1`. Text that touches the
-   statement, as in `HALT+3`, is an error. After a label that has no operation,
-   text that cannot be read as an operation or an operand is a comment, as in
+   line is a comment, `;` included:
+   `SET $1,5 load five; SET $2,6` sets only `$1`. An invisible character that
+   hides code there is an error. Text that touches the statement, as in
+   `HALT+3`, is an error too. After a label that has no operation, text that
+   cannot be read as an operation or an operand is a comment, as in
    `Loop // top`.
 3. A `;` straight after the operands, blanks allowed, starts another statement:
    `SET $1,5 ; SET $2,6` sets both, and `SET $1,5 ; load five` is an error. A
@@ -115,6 +117,24 @@ label may stand alone on its line, but a label followed by a word that is not an
 operation, as in `Foo bar`, is an error. A statement after `;` may have a label,
 even on an indented line. A mnemonic may also start in column 1, where MMIXAL
 would read it as a label.
+
+**Names.** A name starts with a letter of any language, an emoji or `_`, and
+goes on with those or digits: `döngü`, `循环` and `🎉x` are names. An emoji is a
+character that shows as a colour picture, so a bare `❤` is no emoji and `❤️`,
+which ends in U+FE0F, is one. The invisible characters that join letters or
+emoji belong to a name only behind a visible character outside ASCII, so `HALT`
+with a joiner behind it is an error, not a label. Names compare character by
+character: `é` typed as one character and `é` typed as `e` with U+0301 are
+different names. Mnemonics, numbers and local labels stay ASCII.
+
+A line that opens with a visible character that starts no name and is no ASCII
+digit or `:` is a comment. It warns when that character is outside ASCII and an
+operation or `INCLUDE` follows the first word, as in `→x SET $1,5`; a `%` in
+front silences it. An invisible character outside ASCII, such as a no-break
+space, is an error in front of a statement, after a `;` or a lone label too.
+Behind a statement it is an error when it hides code: `TRAP`, a blank, a
+no-break space and `0,Fputs,StdOut` fails, and so does `SET $1,5`, a blank, a
+no-break space and `; SET $2,6`.
 
 **Case.** Mnemonics and directives are upper case. `add` is an ordinary symbol.
 
@@ -326,7 +346,8 @@ column is a checksmix extension.
 The `#` must be in column 1. Any other line that starts with `#` is a comment.
 
 `checksmix preprocess` prints a program with every `INCLUDE` expanded and
-comment lines removed, using line directives to keep each position:
+comment lines removed, save those that warn or fail, using line directives to
+keep each position:
 
 ```
 checksmix preprocess main.mms lib.mms -o combined.mms
