@@ -28,6 +28,8 @@
 
 * `INCLUDE` nests at most 200 files deep, and the next one reports `INCLUDE nested more than 200 files deep`. A chain of some thousands used to overflow the stack and abort
 
+* **Breaking: a `BYTE` string assembles as its UTF-8 bytes.** `BYTE "é"` gives `C3 A9`, where it gave `E9`, so text in any language and emoji print as written, and `BYTE "é.txt",0` names that file for `Fopen`. `WYDE`, `TETRA` and `OCTA` strings keep one unit per character, and the character constant `BYTE 'é'` still gives `E9`
+
 0.9.3 (2026-12-26)
 
 * **Breaking: the `debug "text"` directive is gone.** `TrapCode::Debug`, `MMix::set_debug_strings`, `MMixAssembler::debug_strings` and `MmoDecoder::debug_strings` are removed with it, and `Debug` is no longer a predefined symbol. A `debug` line reports `syntax error: unknown operation`. `TRAP 0,#82` halts as an unsimulated trap, like any other unlisted code. The decoder skips a `#4442` `lop_spec` record in an object an earlier version wrote, so that object still loads, and `BSPEC #4442` assembles like any other type.

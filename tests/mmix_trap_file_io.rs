@@ -340,11 +340,10 @@ fn fopen_of_a_utf8_encoded_name_opens_the_file_it_names() {
 }
 
 #[test]
-fn fopen_of_a_name_spelled_with_the_character_constant_fails_to_open_the_utf8_file() {
-    // `BYTE "é.txt"` assembles 'é' to its character constant, #E9, its
-    // whole code point: one byte, not the two bytes of its UTF-8
-    // encoding. That byte alone is not valid UTF-8, so it is not a name
-    // `Fopen` accepts, even though a file named by the real UTF-8 bytes
+fn fopen_of_a_name_holding_the_byte_e9_fails_to_open_the_utf8_file() {
+    // #E9, the value of the character constant 'é', is one byte where
+    // UTF-8 spells "é" in two. Alone it is not valid UTF-8, so it is not
+    // a name `Fopen` accepts, even though a file named by the UTF-8 bytes
     // exists right beside it.
     let mut mmix = MMix::new();
     let dir = unique_tmp_path("fopen_code_point_dir");

@@ -1,0 +1,7 @@
+# Fputs writes a string's bytes, so each line reads as the source
+# spells it. The third line's middle emoji joins two with U+200D.
+exit 0
+line Günaydın, şifre ığ
+line 你好，世界
+line Hello 🎉👩‍💻😀
+line ASCII stays ASCII

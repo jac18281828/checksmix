@@ -23,13 +23,6 @@ fn object_bytes(words: &[&[u32]]) -> Vec<u8> {
         .collect()
 }
 
-fn assemble(source: &str) -> MMixAssembler {
-    let mut asm = MMixAssembler::new(source, "<test>");
-    asm.parse()
-        .unwrap_or_else(|e| panic!("failed to parse {source:?}: {e}"));
-    asm
-}
-
 fn loaded(object: Vec<u8>) -> (u64, Vec<(u64, u8)>) {
     let mut mmix = MMix::new();
     let entry = MmoDecoder::new(object)
@@ -53,7 +46,7 @@ const SPEC_PROGRAM: &str = "\tLOC #100\n\
 
 #[test]
 fn test_bspec_block_is_written_as_one_lop_spec_record() {
-    let object = assemble(SPEC_PROGRAM).generate_object_code();
+    let object = assembled(SPEC_PROGRAM).generate_object_code();
     let expected = object_bytes(&[
         &PREAMBLE,
         &lop_loc(0x100),
@@ -70,8 +63,8 @@ fn test_bspec_block_is_written_as_one_lop_spec_record() {
 
 #[test]
 fn test_object_with_a_bspec_block_loads_as_the_program_without_it() {
-    let with_block = assemble(SPEC_PROGRAM).generate_object_code();
-    let without_block = assemble(
+    let with_block = assembled(SPEC_PROGRAM).generate_object_code();
+    let without_block = assembled(
         "\tLOC #100\n\
          Main\tADDU $1,$2,3\n\
          \tLOC #300\n\
@@ -95,7 +88,7 @@ fn test_bspec_payload_tetra_starting_with_the_escape_byte_is_quoted_and_skipped(
         \tESPEC\n\
         \tLOC #200\n\
         \tTETRA #0A0B0C0D\n";
-    let object = assemble(source).generate_object_code();
+    let object = assembled(source).generate_object_code();
     let expected = object_bytes(&[
         &PREAMBLE,
         &lop_loc(0x100),
@@ -129,7 +122,7 @@ fn test_bspec_blocks_sit_on_either_side_of_the_data_between_their_addresses() {
         \tESPEC\n\
         \tLOC #200\n\
         Main\tTETRA #AAAAAAAA\n";
-    let object = assemble(source).generate_object_code();
+    let object = assembled(source).generate_object_code();
     let expected = object_bytes(&[
         &PREAMBLE,
         &lop_loc(0x100),
@@ -153,7 +146,7 @@ fn test_bspec_blocks_at_one_address_keep_source_order_with_one_lop_loc() {
         \tBYTE 7\n\
         \tESPEC\n\
         Main\tTETRA #AAAAAAAA\n";
-    let object = assemble(source).generate_object_code();
+    let object = assembled(source).generate_object_code();
     let expected = object_bytes(&[
         &PREAMBLE,
         &lop_loc(0x100),
@@ -168,7 +161,7 @@ fn test_bspec_blocks_at_one_address_keep_source_order_with_one_lop_loc() {
 
 #[test]
 fn test_empty_bspec_block_is_a_lop_spec_with_no_payload() {
-    let object = assemble("BSPEC 7\nESPEC\nMain ADDU $1,$2,3\n").generate_object_code();
+    let object = assembled("BSPEC 7\nESPEC\nMain ADDU $1,$2,3\n").generate_object_code();
     let expected = object_bytes(&[
         &PREAMBLE,
         &[0x9808_0007],
@@ -191,7 +184,7 @@ fn test_bspec_block_inside_a_run_splits_it_and_resumes_behind_a_lop_loc() {
         \tBYTE 9\n\
         \tESPEC\n\
         \tBYTE 2\n";
-    let object = assemble(source).generate_object_code();
+    let object = assembled(source).generate_object_code();
     let expected = object_bytes(&[
         &PREAMBLE,
         &lop_loc(0x100),
@@ -214,7 +207,7 @@ fn test_bspec_block_inside_a_run_splits_it_and_resumes_behind_a_lop_loc() {
 #[test]
 fn test_bspec_block_opened_past_the_end_follows_all_loaded_data() {
     let source = "\tLOC #FFFFFFFFFFFFFFFC\n\tSWYM\n\tBSPEC 0\n\tESPEC\n";
-    let object = assemble(source).generate_object_code();
+    let object = assembled(source).generate_object_code();
     let expected = object_bytes(&[
         &PREAMBLE,
         &lop_loc(0xFFFF_FFFF_FFFF_FFFC),
@@ -230,7 +223,7 @@ fn test_bspec_block_opened_past_the_end_follows_all_loaded_data() {
 fn test_bspec_block_opened_past_the_end_follows_a_block_at_a_lower_address() {
     let source = "\tLOC #FFFFFFFFFFFFFFFC\n\tSWYM\n\tBSPEC 1\n\tBYTE 1\n\tESPEC\n\
         \tLOC #100\n\tBSPEC 2\n\tBYTE 2\n\tESPEC\n";
-    let object = assemble(source).generate_object_code();
+    let object = assembled(source).generate_object_code();
     let expected = object_bytes(&[
         &PREAMBLE,
         &lop_loc(0x100),
@@ -254,7 +247,7 @@ fn test_object_with_a_4442_bspec_block_loads_and_runs_to_its_halt() {
         \tESPEC\n\
         \tLOC #300\n\
         \tTETRA #0A0B0C0D\n";
-    let object = assemble(source).generate_object_code();
+    let object = assembled(source).generate_object_code();
 
     let mut mmix = MMix::new();
     let decoder = MmoDecoder::new(object);
@@ -275,7 +268,7 @@ fn test_bspec_block_data_is_evaluated_like_other_data() {
 
 #[test]
 fn test_bspec_block_value_too_wide_for_its_unit_warns_and_keeps_the_low_byte() {
-    let asm = assemble("BSPEC 1\nBYTE #1FF\nESPEC\nMain HALT\n");
+    let asm = assembled("BSPEC 1\nBYTE #1FF\nESPEC\nMain HALT\n");
     assert_eq!(asm.warnings().len(), 1, "{:?}", asm.warnings());
     assert!(asm.warnings()[0].contains("does not fit in a byte"));
     let object = asm.generate_object_code();

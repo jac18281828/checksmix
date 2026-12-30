@@ -194,28 +194,14 @@ fn a_string_cannot_cross_a_line() {
 }
 
 #[test]
-fn test_string_character_above_ff_warns_as_a_byte_overflow() {
-    let mut asm = MMixAssembler::new("BYTE \"€\"", "<test>");
+fn test_string_character_above_ffff_warns_as_a_wyde_overflow() {
+    let mut asm = MMixAssembler::new("WYDE \"😀\"", "<test>");
     asm.parse().unwrap();
-    assert_eq!(asm.instructions[0].1, MMixInstruction::BYTE(0xAC));
+    assert_eq!(asm.instructions.len(), 1);
+    assert_eq!(asm.instructions[0].1, MMixInstruction::WYDE(0xF600));
     assert_eq!(
         asm.warnings(),
-        ["<test>:1:6: warning: value 8364 does not fit in a byte; \
-              its low byte assembles"]
-    );
-
-    let mut asm = MMixAssembler::new("BYTE \"€€\"", "<test>");
-    asm.parse().unwrap();
-    assert_eq!(asm.instructions.len(), 2);
-    assert_eq!(asm.instructions[0].1, MMixInstruction::BYTE(0xAC));
-    assert_eq!(asm.instructions[1].1, MMixInstruction::BYTE(0xAC));
-    assert_eq!(
-        asm.warnings(),
-        [
-            "<test>:1:6: warning: value 8364 does not fit in a byte; \
-                 its low byte assembles",
-            "<test>:1:6: warning: value 8364 does not fit in a byte; \
-                 its low byte assembles",
-        ]
+        ["<test>:1:6: warning: value 128512 does not fit in a wyde; \
+              its low wyde assembles"]
     );
 }

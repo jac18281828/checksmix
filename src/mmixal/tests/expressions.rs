@@ -498,19 +498,99 @@ fn test_wyde_string_combines_its_code_point_with_an_operator() {
 }
 
 #[test]
-fn test_byte_string_char_below_0x100_takes_its_code_point() {
-    // A BYTE string's character takes its code point value; below
-    // #100 that value fits the byte directly.
-    assert_first_instruction("BYTE \"é\"", MMixInstruction::BYTE(0xE9));
+fn test_byte_string_assembles_its_utf8_bytes_without_warning() {
+    for (text, bytes) in [
+        ("é", &[0xC3, 0xA9][..]),
+        ("€", &[0xE2, 0x82, 0xAC]),
+        ("😀", &[0xF0, 0x9F, 0x98, 0x80]),
+    ] {
+        let asm = assembled(&format!("BYTE \"{text}\""));
+        assert_eq!(emitted_bytes(&asm), bytes, "for {text:?}");
+        assert_eq!(asm.warnings(), [""; 0], "for {text:?}");
+    }
+}
+
+#[test]
+fn test_byte_string_label_after_it_agrees_across_passes() {
+    let asm = assembled("OCTA L\nBYTE \"a€b\",0\nL BYTE 1");
+    let (address, _) = asm
+        .instructions
+        .iter()
+        .find(|(_, inst)| *inst == MMixInstruction::BYTE(1))
+        .unwrap();
+    assert_eq!(asm.instructions[0].1, MMixInstruction::OCTA(*address));
+}
+
+#[test]
+fn test_wyde_tetra_and_octa_strings_keep_one_unit_per_character() {
+    for (source, units) in [
+        (
+            "WYDE \"é€\"",
+            [MMixInstruction::WYDE(0x00E9), MMixInstruction::WYDE(0x20AC)],
+        ),
+        (
+            "TETRA \"é😀\"",
+            [
+                MMixInstruction::TETRA(0x00E9),
+                MMixInstruction::TETRA(0x1F600),
+            ],
+        ),
+        (
+            "OCTA \"é😀\"",
+            [
+                MMixInstruction::OCTA(0x00E9),
+                MMixInstruction::OCTA(0x1F600),
+            ],
+        ),
+    ] {
+        let asm = assembled(source);
+        let emitted: Vec<_> = asm
+            .instructions
+            .iter()
+            .map(|(_, inst)| inst.clone())
+            .collect();
+        assert_eq!(emitted, units, "for {source:?}");
+    }
+}
+
+#[test]
+fn test_byte_char_constant_keeps_its_unicode_value() {
+    let asm = assembled("BYTE 'é'");
+    assert_eq!(emitted_bytes(&asm), [0xE9]);
+    assert_eq!(asm.warnings(), [""; 0]);
+
+    let asm = assembled("BYTE '😀'");
+    assert_eq!(emitted_bytes(&asm), [0x00]);
+    assert_eq!(
+        asm.warnings(),
+        ["<test>:1:6: warning: value 128512 does not fit in a byte; \
+              its low byte assembles"]
+    );
+}
+
+#[test]
+fn test_byte_parenthesized_string_is_its_characters_value() {
+    let asm = assembled("BYTE (\"é\")");
+    assert_eq!(emitted_bytes(&asm), [0xE9]);
+    assert_eq!(
+        assemble_err("BYTE (\"éa\")"),
+        "<test>:1:7: a 2-character string is not a single value here"
+    );
+}
+
+#[test]
+fn test_byte_operator_takes_the_byte_beside_it() {
+    assert_eq!(emitted_bytes(&assembled("BYTE \"é\"+1")), [0xC3, 0xAA]);
+    assert_eq!(emitted_bytes(&assembled("BYTE 1+\"é\"")), [0xC4, 0xA9]);
 }
 
 #[test]
 fn test_wyde_string_label_offset_counts_characters_not_utf8_bytes() {
-    // A string contributes one item per character, not per UTF-8
-    // byte: "πé" is two WYDE items, six bytes, regardless of either
-    // character's own value. Checks the label against the address
-    // `L`'s own instruction actually lands at, not only the label
-    // map.
+    // A WYDE string contributes one item per character, not per UTF-8
+    // byte: "πé" is two WYDE items, and the zero after it makes six
+    // bytes, regardless of either character's own value. Checks the
+    // label against the address `L`'s own instruction actually lands
+    // at, not only the label map.
     let mut asm = MMixAssembler::new("W WYDE \"πé\",0\nL BYTE 1", "<test>");
     asm.parse().unwrap();
     let w = *asm.labels.get("W").unwrap();
@@ -571,10 +651,10 @@ fn test_hex_and_decimal_constants_reduce_mod_2_64() {
 }
 
 #[test]
-fn test_byte_list_string_in_expression_splits_at_its_boundary_characters() {
+fn test_byte_list_string_in_expression_splits_at_its_boundary_bytes() {
     // MMIX.md's example: an operator before the string binds to its
-    // first character, one after it to its last, and the characters
-    // between stand alone. The forward OCTA is resolved in pass 1, so
+    // first byte, one after it to its last, and the bytes between
+    // stand alone. The forward OCTA is resolved in pass 1, so
     // it must agree with the label pass 2 actually places.
     let mut asm = MMixAssembler::new("OCTA Next\nBYTE 1+\"ace\"+2,0\nNext BYTE 99", "<test>");
     asm.parse().unwrap();
@@ -644,10 +724,10 @@ fn test_set_operand_string_is_an_error() {
 }
 
 #[test]
-fn test_byte_list_strong_operator_binds_to_the_strings_near_character() {
-    // A strong operator before a string combines with its first
-    // character only; one after combines with its last. The characters
-    // between stand alone, as MMIX.md's rule requires whatever operator
+fn test_byte_list_strong_operator_binds_to_the_strings_near_byte() {
+    // A strong operator before a string combines with its first byte
+    // only; one after combines with its last. The bytes between
+    // stand alone, as MMIX.md's rule requires whatever operator
     // surrounds a string.
     let mut asm = MMixAssembler::new("BYTE 2*\"ab\"", "<test>");
     asm.parse().unwrap();
@@ -702,8 +782,8 @@ fn test_byte_list_weak_and_strong_operators_both_reach_the_string() {
 }
 
 #[test]
-fn test_byte_list_unary_operator_binds_to_the_strings_first_character() {
-    // A unary operator applies to the string's first character only,
+fn test_byte_list_unary_operator_binds_to_the_strings_first_byte() {
+    // A unary operator applies to the string's first byte only,
     // exactly like a strong or weak operator before it.
     let mut asm = MMixAssembler::new("BYTE -\"ab\"", "<test>");
     asm.parse().unwrap();
@@ -744,8 +824,9 @@ fn test_byte_list_unary_operator_binds_to_the_strings_first_character() {
 
 #[test]
 fn test_byte_list_single_char_string_combines_with_a_strong_operator() {
-    // A single-character string is a primary like any other: a strong
-    // operator on either side reaches it whole, and division truncates.
+    // A string of one ASCII character is a primary like any other: a
+    // strong operator on either side reaches it whole, and division
+    // truncates.
     assert_first_instruction("BYTE \"a\"<<1", MMixInstruction::BYTE(194));
 
     let mut asm = MMixAssembler::new("BYTE \"abc\"/2", "<test>");

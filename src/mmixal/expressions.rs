@@ -17,9 +17,19 @@ pub(super) enum ExprValue {
     Register(u64),
 }
 
+/// What one unit of a string in a data list holds.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum StringUnit {
+    /// One byte of the string's UTF-8 encoding.
+    Utf8Byte,
+    /// One character's Unicode scalar value.
+    Character,
+}
+
 /// `fold_data_atoms`'s `child` parameter: evaluates one `data_term` or
 /// `data_primary` into the atoms it contributes.
-type EvalOperand = fn(&MMixAssembler, pest::iterators::Pair<Rule>) -> Result<DataAtoms, String>;
+type EvalOperand =
+    fn(&MMixAssembler, pest::iterators::Pair<Rule>, StringUnit) -> Result<DataAtoms, String>;
 
 /// `fold_data_atoms`'s `apply` parameter, applying a binary operator to two
 /// atoms. `apply_weak` and `apply_strong` share this signature.
@@ -27,11 +37,10 @@ type ApplyOperator =
     fn(&MMixAssembler, &str, ExprValue, ExprValue, usize, usize) -> Result<ExprValue, String>;
 
 /// One or more values a `data_primary`, `data_term` or `data_expr`
-/// contributes: a string's every character is its own atom, so a
-/// multi-character string's interior stays free of whatever touches its
-/// neighbors while its first and last atom combine with them. Emptiness is
-/// unrepresentable, so combining two lists across an operator needs no
-/// guard for it.
+/// contributes: each unit of a string is its own atom, so a longer string's
+/// interior stays free of whatever touches its neighbors while its first
+/// and last atom combine with them. Emptiness is unrepresentable, so
+/// combining two lists across an operator needs no guard for it.
 struct DataAtoms {
     head: ExprValue,
     tail: Vec<ExprValue>,
@@ -45,12 +54,12 @@ impl DataAtoms {
         }
     }
 
-    fn from_chars(first: u32, rest: Vec<u32>) -> Self {
+    fn from_units(first: u32, rest: Vec<u32>) -> Self {
         DataAtoms {
             head: ExprValue::Pure(first as u64),
             tail: rest
                 .into_iter()
-                .map(|ch| ExprValue::Pure(ch as u64))
+                .map(|unit| ExprValue::Pure(unit as u64))
                 .collect(),
         }
     }
@@ -85,12 +94,14 @@ impl DataAtoms {
 }
 
 impl MMixAssembler {
-    /// Decode a data directive's string literal content into the values it
-    /// represents: one item per character, its Unicode scalar value. Both
-    /// passes go through this single function so neither can disagree with
-    /// the other on a string's size.
-    fn decode_char_values(content: &str) -> Vec<u32> {
-        content.chars().map(|ch| ch as u32).collect()
+    /// Split a data directive's string literal content into the values of
+    /// its units. Both passes go through this single function so neither can
+    /// disagree with the other on a string's size.
+    fn decode_string_units(content: &str, unit: StringUnit) -> Vec<u32> {
+        match unit {
+            StringUnit::Utf8Byte => content.bytes().map(u32::from).collect(),
+            StringUnit::Character => content.chars().map(u32::from).collect(),
+        }
     }
 
     /// Evaluate `pair` (an `expr`, or one of the rules it nests) under the
@@ -249,7 +260,7 @@ impl MMixAssembler {
     /// string outside a group, where it may expand to more than one item.
     fn eval_group_string(&self, pair: pest::iterators::Pair<Rule>) -> Result<ExprValue, String> {
         let (line, col) = self.position(&pair);
-        let (first, rest) = self.decode_data_string_literal(&pair)?;
+        let (first, rest) = self.decode_data_string_literal(&pair, StringUnit::Character)?;
         if rest.is_empty() {
             return Ok(ExprValue::Pure(first as u64));
         }
@@ -311,18 +322,18 @@ impl MMixAssembler {
             .ok_or_else(|| "Missing data expression".to_string())
     }
 
-    /// A `string_literal`'s content, decoded to its first character's
-    /// Unicode scalar value and the rest. Rejects an empty string with an
-    /// error at its own position; the one exemption, `BYTE ""` standing
-    /// entirely alone, is caught by [`Self::is_bare_empty_string`] before
-    /// either pass reaches this.
+    /// A `string_literal`'s content, split into its first unit's value and
+    /// the rest. Rejects an empty string with an error at its own position;
+    /// the one exemption, `BYTE ""` standing entirely alone, is caught by
+    /// [`Self::is_bare_empty_string`] before either pass reaches this.
     pub(super) fn decode_data_string_literal(
         &self,
         string_pair: &pest::iterators::Pair<Rule>,
+        unit: StringUnit,
     ) -> Result<(u32, Vec<u32>), String> {
         let (line, col) = self.position(string_pair);
         let text = string_pair.as_str();
-        let mut values = Self::decode_char_values(&text[1..text.len() - 1]).into_iter();
+        let mut values = Self::decode_string_units(&text[1..text.len() - 1], unit).into_iter();
         let first = values.next().ok_or_else(|| {
             format!(
                 "{}:{}:{}: an empty string is not a value inside an expression",
@@ -335,20 +346,21 @@ impl MMixAssembler {
     /// Evaluate a `data_value` (a `data_expr`) into the values it
     /// contributes to its directive's list. A string stands wherever a
     /// `data_primary` stands: an operator directly on it combines with its
-    /// first character (a leading unary or the operator before it) or its
-    /// last (the operator after it), and each character between stays its
-    /// own item. A string standing alone, with no operator anywhere,
-    /// contributes one item per character. A bare `""`, the value's only
+    /// first unit (a leading unary or the operator before it) or its last
+    /// (the operator after it), and each unit between stays its own item. A
+    /// string standing alone, with no operator anywhere, contributes one
+    /// item per unit, as `unit` splits it. A bare `""`, the value's only
     /// content, contributes one zero item; the caller warns.
     pub(super) fn eval_data_value_items(
         &self,
         pair: pest::iterators::Pair<Rule>,
+        unit: StringUnit,
     ) -> Result<Vec<ExprValue>, String> {
         let data_expr = Self::data_expr(pair)?;
         if self.is_bare_empty_string(&data_expr) {
             return Ok(vec![ExprValue::Pure(0)]);
         }
-        Ok(self.eval_data_expr_atoms(data_expr)?.into_vec())
+        Ok(self.eval_data_expr_atoms(data_expr, unit)?.into_vec())
     }
 
     /// Folds a `data_expr`'s `data_term`s or a `data_term`'s
@@ -358,6 +370,7 @@ impl MMixAssembler {
     fn fold_data_atoms(
         &self,
         pair: pest::iterators::Pair<Rule>,
+        unit: StringUnit,
         child: EvalOperand,
         apply: ApplyOperator,
     ) -> Result<DataAtoms, String> {
@@ -367,6 +380,7 @@ impl MMixAssembler {
             parts
                 .next()
                 .ok_or_else(|| "a fold operand list is never empty".to_string())?,
+            unit,
         )?;
         while let Some(op) = parts.next() {
             let (line, col) = self.position(&op);
@@ -376,7 +390,7 @@ impl MMixAssembler {
             if self.opens_comment(&op, &operand) {
                 break;
             }
-            let rhs = child(self, operand)?;
+            let rhs = child(self, operand, unit)?;
             atoms = atoms.merge(rhs, |lhs, rhs| {
                 apply(self, op.as_str(), lhs, rhs, line, col)
             })?;
@@ -388,23 +402,37 @@ impl MMixAssembler {
     /// operators: each `data_term` contributes one or more atoms, and a
     /// weak operator combines the last atom before it with the first atom
     /// after -- every atom between stays its own item.
-    fn eval_data_expr_atoms(&self, pair: pest::iterators::Pair<Rule>) -> Result<DataAtoms, String> {
-        self.fold_data_atoms(pair, Self::eval_data_term_atoms, Self::apply_weak)
+    fn eval_data_expr_atoms(
+        &self,
+        pair: pest::iterators::Pair<Rule>,
+        unit: StringUnit,
+    ) -> Result<DataAtoms, String> {
+        self.fold_data_atoms(pair, unit, Self::eval_data_term_atoms, Self::apply_weak)
     }
 
     /// [`Self::eval_data_expr_atoms`]'s counterpart for a `data_term`'s
     /// strong operators, combining `data_primary` atom lists the same way.
-    fn eval_data_term_atoms(&self, pair: pest::iterators::Pair<Rule>) -> Result<DataAtoms, String> {
-        self.fold_data_atoms(pair, Self::eval_data_primary_atoms, Self::apply_strong)
+    fn eval_data_term_atoms(
+        &self,
+        pair: pest::iterators::Pair<Rule>,
+        unit: StringUnit,
+    ) -> Result<DataAtoms, String> {
+        self.fold_data_atoms(
+            pair,
+            unit,
+            Self::eval_data_primary_atoms,
+            Self::apply_strong,
+        )
     }
 
     /// A `data_primary`'s atoms: one, for an ordinary value, or one per
-    /// character for a string. A unary operator combines with the first
+    /// unit for a string. A unary operator combines with the first
     /// atom of its operand only -- `-"ab"` is `-'a'`, `'b'`, matching
     /// [`DataAtoms::merge`]'s treatment of a binary operator's neighbor.
     fn eval_data_primary_atoms(
         &self,
         pair: pest::iterators::Pair<Rule>,
+        unit: StringUnit,
     ) -> Result<DataAtoms, String> {
         let (line, col) = self.position(&pair);
         let mut parts = pair.into_inner();
@@ -416,13 +444,13 @@ impl MMixAssembler {
                 let operand = parts
                     .next()
                     .ok_or_else(|| "unary operator needs an operand".to_string())?;
-                let mut atoms = self.eval_data_primary_atoms(operand)?;
+                let mut atoms = self.eval_data_primary_atoms(operand, unit)?;
                 atoms.head = self.apply_unary(first.as_str(), atoms.head, line, col)?;
                 Ok(atoms)
             }
             Rule::string_literal => {
-                let (first_char, rest) = self.decode_data_string_literal(&first)?;
-                Ok(DataAtoms::from_chars(first_char, rest))
+                let (head, rest) = self.decode_data_string_literal(&first, unit)?;
+                Ok(DataAtoms::from_units(head, rest))
             }
             _ => Ok(DataAtoms::one(self.eval_expr(first)?)),
         }

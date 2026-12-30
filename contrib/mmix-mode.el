@@ -10,9 +10,10 @@
 ;;
 ;;   - `%' starts a comment that runs to the end of the line; `;'
 ;;     separates statements.
-;;   - A string literal's content is exactly what it spells, one byte
-;;     per character; a character literal is one quote, one character,
-;;     one quote -- the character may itself be a quote, so ''' is the
+;;   - A string literal's content is exactly what it says: BYTE takes
+;;     its UTF-8 bytes, and WYDE, TETRA and OCTA take one unit per
+;;     character.  A character literal is one quote, one character, one
+;;     quote -- the character may itself be a quote, so ''' is the
 ;;     apostrophe.
 ;;   - An indented line has no label field: its first word is the
 ;;     operation.  In column 1, or after a `;', the first word is a label
@@ -627,13 +628,13 @@ Leave one space when the text before POSITION already reaches COLUMN."
     (("ESPEC") "ESPEC"
      "Close the special mode BSPEC opened")
     (("BYTE") "BYTE expr,..."
-     "Emit one byte per operand")
+     "Emit one byte for each value, and the UTF-8 bytes of each string")
     (("WYDE") "WYDE expr,..."
-     "Emit one 16-bit wyde per operand")
+     "Emit one 16-bit wyde for each value, and one for each character in a string")
     (("TETRA") "TETRA expr,..."
-     "Emit one 32-bit tetra per operand")
+     "Emit one 32-bit tetra for each value, and one for each character in a string")
     (("OCTA") "OCTA expr,..."
-     "Emit one 64-bit octa per operand")
+     "Emit one 64-bit octa for each value, and one for each character in a string")
     (("INCLUDE") "INCLUDE file"
      "Assemble the named file as if inserted here, resolved relative to the including file; recursive, cycles are an error")
     (("SET") "SET $X, $Y / SET $X, imm"

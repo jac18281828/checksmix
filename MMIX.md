@@ -133,10 +133,10 @@ expression field at the first blank.
 | `GREG` | `[label] GREG expr` / `[label] GREG` | Allocate a global register that starts at *expr*, or at 0; the label names the register |
 | `IS` | `Name IS expr` | Define a name for a number or a register |
 | `PREFIX` | `PREFIX str` | Put *str* in front of later names, except those that begin with `:` |
-| `BYTE` | `BYTE expr,...` | Emit one byte per operand |
-| `WYDE` | `WYDE expr,...` | Emit one 16-bit wyde per operand |
-| `TETRA` | `TETRA expr,...` | Emit one 32-bit tetra per operand |
-| `OCTA` | `OCTA expr,...` | Emit one 64-bit octa per operand |
+| `BYTE` | `BYTE expr,...` | Emit one byte for each value, and the UTF-8 bytes of each string |
+| `WYDE` | `WYDE expr,...` | Emit one 16-bit wyde for each value, and one for each character in a string |
+| `TETRA` | `TETRA expr,...` | Emit one 32-bit tetra for each value, and one for each character in a string |
+| `OCTA` | `OCTA expr,...` | Emit one 64-bit octa for each value, and one for each character in a string |
 | `LOCAL` | `LOCAL expr` | Fail assembly if register *expr* turns out to be global |
 | `BSPEC` | `BSPEC expr` | Open special mode |
 | `ESPEC` | `ESPEC` | Close special mode |
@@ -145,14 +145,21 @@ expression field at the first blank.
 `GREG` allocates downward from `$254` to `$32`, so a program has at most 223.
 `LOCAL`, `BSPEC` and `ESPEC` take no label.
 
-**Strings.** A string emits one unit per character. `BYTE "Hi",0` is three bytes
+**Strings.** A string in a `BYTE` list emits its UTF-8 bytes, so `BYTE "😀"`
+emits `F0 9F 98 80`. In `WYDE`, `TETRA` and `OCTA` it emits one unit per
+character, the character's Unicode scalar value. `BYTE "Hi",0` is three bytes
 and `WYDE "Hi"` is two wydes. A lone `""` emits one zero unit with a warning.
 An empty string inside a larger expression is an error.
 
-An operator before a string applies to its first character, and one after it to
-its last. `BYTE 1+"ace"+2,0` emits `b`, `c`, `g` and 0. In parentheses a string
-must be one character long. Only data directives accept strings. A string ends
-on the line where it starts.
+Strings are not packed: `TETRA "abcd"` is four tetras, the same as
+`TETRA 'a','b','c','d'`. Use `BYTE` for packed text.
+
+An operator before a string applies to its first unit, and one after it to its
+last: a byte in a `BYTE` list and a character elsewhere. `BYTE 1+"ace"+2,0`
+emits `b`, `c`, `g` and 0, and `BYTE "😀"+1` emits `F0 9F 98 81`. In parentheses
+a string must be one character long and stands for that character's value, so
+`BYTE ("😀")` equals `BYTE '😀'` and warns that 128512 does not fit in a byte.
+Only data directives accept strings. A string ends on the line where it starts.
 
 **Alignment.** The assembler rounds the location counter up to a multiple of 4
 before an instruction or a `TETRA`, 2 before a `WYDE` and 8 before an `OCTA`. A

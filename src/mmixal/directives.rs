@@ -4,6 +4,7 @@ use super::MMixAssembler;
 use super::Rule;
 use super::SymbolType;
 use super::expressions::ExprValue;
+use super::expressions::StringUnit;
 use super::instructions::MMixInstruction;
 use super::tree::Children;
 use tracing::debug;
@@ -32,10 +33,11 @@ impl MMixAssembler {
     }
 
     /// Calculate the actual size of a data directive: its unit width times
-    /// its unit count. A string contributes one unit per character;
-    /// every other primary contributes one, matching what pass 2's
-    /// `eval_data_value_items` emits (`n₁ + … + n_k − k + 1` items for a
-    /// value holding k strings, per `MMIX.md`).
+    /// its unit count. A string contributes its UTF-8 bytes to `BYTE` and
+    /// one unit per character to the other directives; every other primary
+    /// contributes one, matching what pass 2's `eval_data_value_items` emits
+    /// (`n₁ + … + n_k − k + 1` items for a value holding k strings, per
+    /// `MMIX.md`).
     pub(super) fn data_directive_size(
         &self,
         pair: pest::iterators::Pair<Rule>,
@@ -44,11 +46,12 @@ impl MMixAssembler {
         let directive = parts.next().ok_or("Empty data directive")?;
 
         let unit_width = Self::data_directive_unit_width(directive.as_rule())?;
+        let string_unit = Self::string_unit(directive.as_rule());
         let values = parts.next().ok_or("Missing data values")?;
 
         let mut unit_count = 0u64;
         for value in values.into_inner() {
-            unit_count += self.data_value_unit_count(value)?;
+            unit_count += self.data_value_unit_count(value, string_unit)?;
         }
         let total_size = unit_width * unit_count;
         debug!(
@@ -59,28 +62,37 @@ impl MMixAssembler {
     }
 
     /// The number of values one `data_value` contributes, without
-    /// evaluating any of them. A string of n characters replaces its own
+    /// evaluating any of them. A string of n units replaces its own
     /// primary with n values; every other primary contributes one, matching
     /// pass 2's `eval_data_value_items`. So a value holding k strings of
-    /// n₁ … n_k characters contributes n₁ + … + n_k − k + 1, whatever
+    /// n₁ … n_k units contributes n₁ + … + n_k − k + 1, whatever
     /// operators surround them. An empty string is an error at its own
     /// position, the same rule pass 2 applies, unless it is the value's
     /// only content: a bare `""` assembles as one zero unit, so it
     /// contributes one, matching pass 2's synthesized zero.
-    fn data_value_unit_count(&self, value: pest::iterators::Pair<Rule>) -> Result<u64, String> {
+    fn data_value_unit_count(
+        &self,
+        value: pest::iterators::Pair<Rule>,
+        string_unit: StringUnit,
+    ) -> Result<u64, String> {
         let data_expr = Self::data_expr(value)?;
         if self.is_bare_empty_string(&data_expr) {
             return Ok(1);
         }
 
-        let mut char_total = 0u64;
+        let mut string_unit_total = 0u64;
         let mut string_count = 0u64;
         for term in data_expr.into_inner().step_by(2) {
             for primary in term.into_inner().step_by(2) {
-                self.count_data_primary_strings(primary, &mut char_total, &mut string_count)?;
+                self.count_data_primary_strings(
+                    primary,
+                    string_unit,
+                    &mut string_unit_total,
+                    &mut string_count,
+                )?;
             }
         }
-        Ok(1 + char_total - string_count)
+        Ok(1 + string_unit_total - string_count)
     }
 
     /// [`Self::data_value_unit_count`]'s walk into one `data_primary`,
@@ -89,7 +101,8 @@ impl MMixAssembler {
     fn count_data_primary_strings(
         &self,
         primary: pest::iterators::Pair<Rule>,
-        char_total: &mut u64,
+        string_unit: StringUnit,
+        string_unit_total: &mut u64,
         string_count: &mut u64,
     ) -> Result<(), String> {
         let mut children = primary.into_inner();
@@ -101,15 +114,29 @@ impl MMixAssembler {
                 let operand = children
                     .next()
                     .ok_or_else(|| "unary operator needs an operand".to_string())?;
-                self.count_data_primary_strings(operand, char_total, string_count)
+                self.count_data_primary_strings(
+                    operand,
+                    string_unit,
+                    string_unit_total,
+                    string_count,
+                )
             }
             Rule::string_literal => {
-                let (_, rest) = self.decode_data_string_literal(&first)?;
-                *char_total += 1 + rest.len() as u64;
+                let (_, rest) = self.decode_data_string_literal(&first, string_unit)?;
+                *string_unit_total += 1 + rest.len() as u64;
                 *string_count += 1;
                 Ok(())
             }
             _ => Ok(()),
+        }
+    }
+
+    /// How a data directive splits a string.
+    fn string_unit(directive_kind: Rule) -> StringUnit {
+        if directive_kind == Rule::directive_byte {
+            StringUnit::Utf8Byte
+        } else {
+            StringUnit::Character
         }
     }
 
@@ -179,6 +206,7 @@ impl MMixAssembler {
         let unit_width = Self::data_directive_unit_width(directive_kind)?;
         let unit = Self::data_unit_name(unit_width);
         let mask = Self::data_unit_mask(unit_width);
+        let string_unit = Self::string_unit(directive_kind);
 
         let mut result = Vec::new();
         for value in values_pair.into_inner() {
@@ -191,7 +219,7 @@ impl MMixAssembler {
                     format!("an empty string assembles as one zero {unit}"),
                 );
             }
-            for item in self.eval_data_value_items(value)? {
+            for item in self.eval_data_value_items(value, string_unit)? {
                 let val = self.require_pure(item, line, col)?;
                 if val & mask != val {
                     self.warn(

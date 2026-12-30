@@ -51,6 +51,23 @@ fn assert_first_instruction_matches(src: &str, predicate: impl Fn(&MMixInstructi
     );
 }
 
+fn assembled(src: &str) -> MMixAssembler {
+    let mut asm = MMixAssembler::new(src, "<test>");
+    asm.parse()
+        .unwrap_or_else(|e| panic!("failed to parse {src:?}: {e}"));
+    asm
+}
+
+fn emitted_bytes(asm: &MMixAssembler) -> Vec<u8> {
+    asm.instructions
+        .iter()
+        .map(|(_, inst)| match inst {
+            MMixInstruction::BYTE(value) => *value,
+            other => panic!("expected a BYTE, got {other:?}"),
+        })
+        .collect()
+}
+
 /// Build an in-memory `read` closure keyed by exact `PathBuf`s, so tests
 /// stay hermetic (no real filesystem access).
 fn fixture_reader(
