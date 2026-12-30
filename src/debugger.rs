@@ -628,7 +628,7 @@ impl Debugger {
             if let Some(err) = self.rejected_special_set(reg, parsed) {
                 return err;
             }
-            self.mmix.set_special(reg, parsed);
+            self.write_special(reg, parsed);
             return format!("{target} = {}", format_value(parsed, self.format));
         }
         let key = target.strip_prefix(':').unwrap_or(target);
@@ -663,6 +663,16 @@ impl Debugger {
                     .then(|| format!("Invalid rG {value}: must be 32-255 and at least rL={rl}"))
             }
             _ => None,
+        }
+    }
+
+    /// Write `value` to `reg`, zeroing the registers that leave the local or
+    /// global range when `reg` is `rL` or `rG`.
+    fn write_special(&mut self, reg: SpecialReg, value: u64) {
+        match reg {
+            SpecialReg::RL if value < self.mmix.get_special(reg) => self.mmix.put_rl(value),
+            SpecialReg::RG => self.mmix.put_rg(value),
+            _ => self.mmix.set_special(reg, value),
         }
     }
 
@@ -2130,8 +2140,8 @@ Main\tTRAP\t0,Halt,0
     fn greg_program_with_pushj_executes_correctly_under_raised_rg() {
         // One GREG directive raises rG to 254 (see the derivation test
         // above); this program then makes a PUSHJ/POP call, modeled on
-        // examples/subroutine.mms, to confirm the register-window slide is
-        // unaffected by push_frame zeroing the wider `new_rl..rG` range.
+        // examples/subroutine.mms, to confirm the register-window slide
+        // under a raised rG.
         const PROGRAM: &str = "\
 Base\tGREG\t1000
 \tLOC\t#100
@@ -2317,6 +2327,50 @@ Main\tTRAP\t0,Halt,0
         let msg = dbg.do_set(SpecialReg::RL.name().to_string(), "40".to_string());
         assert_eq!(msg, "rL = 40");
         assert_eq!(dbg.mmix.get_special(SpecialReg::RL), 40);
+    }
+
+    const LEAF_PROGRAM: &str = "\
+\tLOC\t#100
+Main\tPUSHJ\t$0,Leaf
+\tTRAP\t0,Halt,0
+Leaf\tPOP\t0,0
+";
+
+    fn call_leaf_and_return(dbg: &mut Debugger) {
+        dbg.execute(Command::Stepi);
+        dbg.execute(Command::Stepi);
+        assert_eq!(dbg.mmix.get_pc(), 0x104);
+    }
+
+    #[test]
+    fn set_rl_lowered_zeroes_the_registers_it_drops() {
+        let mut dbg = Debugger::load(assemble(LEAF_PROGRAM, "leaf.mms"));
+        for reg in 0..10 {
+            dbg.do_set(format!("${reg}"), "7".to_string());
+        }
+        dbg.do_set(SpecialReg::RL.name().to_string(), "3".to_string());
+
+        call_leaf_and_return(&mut dbg);
+
+        for reg in 3..10 {
+            assert_eq!(dbg.mmix.get_register(reg), 0, "${reg}");
+        }
+    }
+
+    #[test]
+    fn set_rg_raised_zeroes_the_registers_that_stop_being_global() {
+        let mut dbg = Debugger::load(assemble(LEAF_PROGRAM, "leaf.mms"));
+        dbg.do_set(SpecialReg::RG.name().to_string(), "40".to_string());
+        for reg in 40..50 {
+            dbg.do_set(format!("${reg}"), "7".to_string());
+        }
+        dbg.do_set(SpecialReg::RG.name().to_string(), "60".to_string());
+
+        call_leaf_and_return(&mut dbg);
+
+        for reg in 40..50 {
+            assert_eq!(dbg.mmix.get_register(reg), 0, "${reg}");
+        }
     }
 
     /// `set` reaches `Command::execute`'s dispatch, not just `do_set`

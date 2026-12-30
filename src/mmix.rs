@@ -289,6 +289,9 @@ impl MMix {
     }
 
     /// Set the value of a special-purpose register.
+    ///
+    /// The write is plain: lowering `rL` or raising `rG` through it leaves old
+    /// values in registers a program expects to read as zero.
     pub fn set_special(&mut self, reg: SpecialReg, value: u64) {
         self.special_regs[reg as usize] = value;
     }

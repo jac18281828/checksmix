@@ -577,6 +577,128 @@ fn test_pop_x_greater_than_l_clamps_and_zeros_the_hole() {
 }
 
 #[test]
+fn test_pop_zeros_the_registers_only_the_callee_used() {
+    let mut mmix = MMix::new();
+    mmix.set_pc(0x100);
+    mmix.set_register(0, 100);
+    mmix.set_register(1, 101);
+
+    mmix.write_tetra(0x100, 0xF2010001);
+    assert!(mmix.execute_instruction());
+    for reg in 0..20 {
+        mmix.set_register(reg, 1000 + u64::from(reg));
+    }
+
+    mmix.write_tetra(0x104, 0xF8010000);
+    assert!(mmix.execute_instruction());
+
+    assert_eq!(mmix.get_register(0), 100);
+    assert_eq!(mmix.get_register(1), 1000);
+    assert_eq!(mmix.get_special(SpecialReg::RL), 2);
+    for reg in 2..32 {
+        assert_eq!(mmix.get_register(reg), 0, "${reg}");
+    }
+}
+
+#[test]
+fn test_pop_moves_overlapping_results_without_overwriting_them() {
+    let mut mmix = MMix::new();
+    mmix.set_pc(0x100);
+
+    mmix.write_tetra(0x100, 0xF2000001);
+    assert!(mmix.execute_instruction());
+    for reg in 0..4 {
+        mmix.set_register(reg, 1 + u64::from(reg));
+    }
+
+    mmix.write_tetra(0x104, 0xF8040000);
+    assert!(mmix.execute_instruction());
+
+    let results: Vec<u64> = (0..4).map(|reg| mmix.get_register(reg)).collect();
+    assert_eq!(results, [4, 1, 2, 3]);
+    assert_eq!(mmix.get_special(SpecialReg::RL), 4);
+}
+
+#[test]
+fn test_pop_x_greater_than_l_moves_every_callee_local_above_a_zero_hole() {
+    let mut mmix = MMix::new();
+    mmix.set_pc(0x100);
+
+    mmix.write_tetra(0x100, 0xF2000001);
+    assert!(mmix.execute_instruction());
+    mmix.set_register(0, 7);
+    mmix.set_register(1, 8);
+
+    mmix.write_tetra(0x104, 0xF8050000);
+    assert!(mmix.execute_instruction());
+
+    let results: Vec<u64> = (0..3).map(|reg| mmix.get_register(reg)).collect();
+    assert_eq!(results, [0, 7, 8]);
+    assert_eq!(mmix.get_special(SpecialReg::RL), 3);
+    for reg in 3..32 {
+        assert_eq!(mmix.get_register(reg), 0, "${reg}");
+    }
+}
+
+#[test]
+fn test_pop_results_that_reach_past_rg_leave_the_globals_alone() {
+    let mut mmix = MMix::new();
+    mmix.set_pc(0x100);
+    mmix.set_register(0, 100);
+    mmix.set_register(32, 0xBEEF);
+    mmix.set_register(33, 0xCAFE);
+
+    mmix.write_tetra(0x100, 0xF21E0001);
+    assert!(mmix.execute_instruction());
+    for reg in 0..4 {
+        mmix.set_register(reg, 1 + u64::from(reg));
+    }
+
+    mmix.write_tetra(0x104, 0xF8040000);
+    assert!(mmix.execute_instruction());
+
+    assert_eq!(mmix.get_register(0), 100);
+    assert_eq!(mmix.get_register(30), 4);
+    assert_eq!(mmix.get_register(31), 1);
+    assert_eq!(mmix.get_register(32), 0xBEEF);
+    assert_eq!(mmix.get_register(33), 0xCAFE);
+    assert_eq!(mmix.get_special(SpecialReg::RL), 32);
+}
+
+#[test]
+fn test_pop_x_greater_than_l_zeros_the_hole_when_every_local_is_live() {
+    let mut mmix = MMix::new();
+    mmix.set_pc(0x100);
+    mmix.set_register(32, 0xBEEF);
+    mmix.write_tetra(0x100, 0xF2000001);
+    assert!(mmix.execute_instruction());
+    mmix.set_register(31, 7);
+    mmix.write_tetra(0x104, 0xF8210000);
+    assert!(mmix.execute_instruction());
+    assert_eq!(mmix.get_register(0), 0);
+    assert_eq!(mmix.get_register(32), 0xBEEF);
+}
+
+#[test]
+fn test_call_and_pop_under_a_forged_rl_clear_the_locals_and_keep_the_globals() {
+    let mut mmix = MMix::new();
+    mmix.set_pc(0x100);
+    mmix.set_register(32, 0xBEEF);
+    for (address, word) in [(0x100, 0xF2000001), (0x104, 0xF8000000)] {
+        for reg in 0..4 {
+            mmix.set_register(reg, 7);
+        }
+        mmix.set_special(SpecialReg::RL, 65536);
+        mmix.write_tetra(address, word);
+        assert!(mmix.execute_instruction());
+        assert_eq!(mmix.get_register(32), 0xBEEF);
+        for reg in 0..32 {
+            assert_eq!(mmix.get_register(reg), 0, "${reg}");
+        }
+    }
+}
+
+#[test]
 fn test_pushj_x_at_or_above_rg_saves_all_locals_and_pops_at_the_hole() {
     // PUSHJ $X with X >= rG pushes $0..$(rL-1), the callee starts at
     // rL = 0, and the hole for POP is the caller's rL, not X.

@@ -6,6 +6,8 @@
 
 * A line of many statements assembles in time proportional to its length: `checksmix check` on 40,000 instructions joined with `;` takes 0.16 s, from 5.4 s
 
+* Procedure calls run faster: a loop of 20 million calls to a small procedure runs in 0.79 s, from 1.64 s. In `mmixdb`, `set rL` and `set rG` clear the registers they drop at once
+
 0.10.0 (2026-12-26)
 
 * `checksmix preprocess` prints `.mms` source as the assembler reads it, with every `INCLUDE` expanded. The library offers the same through the new `Preprocessor` type and `MMixAssembler::from_preprocessor`

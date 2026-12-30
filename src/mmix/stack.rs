@@ -41,11 +41,12 @@ impl MMix {
     /// `X ≥ rG` pushes all of `$0..$(rL-1)` instead, with `rL` as the hole.
     ///
     /// The live window then slides: caller's `$(X+1)..$(rL-1)` become
-    /// callee's `$0..`, every vacated slot up through `rG-1` zeroes so a
-    /// fresh local reads zero, and `rJ := pc + 4`.
+    /// callee's `$0..`, every vacated slot below `rG` zeroes so a fresh
+    /// local reads zero, and `rJ := pc + 4`.
     pub(super) fn push_frame(&mut self, x: u8) {
         let rg = self.get_special(SpecialReg::RG) as u8;
-        let rl_old = self.get_special(SpecialReg::RL) as u8;
+        let rl = self.get_special(SpecialReg::RL);
+        let rl_old = rl as u8;
         // PUSHJ $X with X >= rG pushes all of $0..$(rL-1) and starts the
         // callee at rL = 0; the hole for the later POP is rL, not X.
         let x = if x >= rg { rl_old } else { x };
@@ -64,20 +65,21 @@ impl MMix {
             let src = (x as usize) + 1 + (i as usize);
             self.general_regs[i as usize] = self.general_regs[src];
         }
-        for reg in self
-            .general_regs
-            .iter_mut()
-            .take(rg as usize)
-            .skip(new_rl as usize)
-        {
-            *reg = 0;
-        }
+        self.clear_dropped(new_rl as u64, rl, rg);
 
         let new_ro = ro.wrapping_add((x as u64 + 1).wrapping_mul(8));
         self.set_special(SpecialReg::RO, new_ro);
         self.set_special(SpecialReg::RS, new_ro);
         self.set_special(SpecialReg::RL, new_rl as u64);
         self.set_special(SpecialReg::RJ, self.pc.wrapping_add(4));
+    }
+
+    /// Zero the locals from `new_rl` up to `old_rl`, stopping at `rg`.
+    fn clear_dropped(&mut self, new_rl: u64, old_rl: u64, rg: u8) {
+        let end = old_rl.min(rg as u64);
+        if let Some(dropped) = self.general_regs.get_mut(new_rl as usize..end as usize) {
+            dropped.fill(0);
+        }
     }
 
     /// Why `rO` above [`STACK_SEGMENT_START`] cannot hold a frame: `None`
@@ -121,7 +123,8 @@ impl MMix {
         }
 
         let rg = self.get_special(SpecialReg::RG) as u8;
-        let l = self.get_special(SpecialReg::RL) as u16;
+        let rl = self.get_special(SpecialReg::RL);
+        let l = rl as u16;
 
         let x = (self.read_octa(ro.wrapping_sub(8)) % 256) as u8;
 
@@ -130,17 +133,20 @@ impl MMix {
         let clamped = (n as u16) > l;
         let count = if clamped { l + 1 } else { n as u16 };
 
-        // Snapshot the callee's $0..$(count-1) before the frame is torn down.
-        let mut returns = [0u64; 256];
-        returns[..count as usize].copy_from_slice(&self.general_regs[..count as usize]);
+        // The hole $x gets the last output; the rest,
+        // $(x+1)..$(x+count-1), get the callee's remaining outputs in order.
+        let hole = if count == 0 || clamped {
+            0
+        } else {
+            self.general_regs[(count - 1) as usize]
+        };
+        let above_hole = x as usize + 1;
+        let moved = (count as usize)
+            .saturating_sub(1)
+            .min((rg as usize).saturating_sub(above_hole));
+        self.general_regs.copy_within(..moved, above_hole);
 
         let new_ro = ro.wrapping_sub((x as u64 + 1).wrapping_mul(8));
-
-        // Every register from the new rL through rG-1 is marginal — clear
-        // the whole local range before restoring or writing anything back.
-        for reg in self.general_regs.iter_mut().take(rg as usize) {
-            *reg = 0;
-        }
 
         // Restore caller's $0..$(x-1) from memory, skipping any index at or
         // above the current rG.
@@ -151,24 +157,12 @@ impl MMix {
             }
         }
 
-        // The hole $x gets the last output; the rest,
-        // $(x+1)..$(x+count-1), get the callee's remaining outputs in order.
-        let hole = if count == 0 || clamped {
-            0
-        } else {
-            returns[(count - 1) as usize]
-        };
         if (x as usize) < rg as usize {
             self.general_regs[x as usize] = hole;
         }
-        for i in 1..count {
-            let dst = (x as u16) + i;
-            if dst < rg as u16 {
-                self.general_regs[dst as usize] = returns[(i - 1) as usize];
-            }
-        }
 
         let new_rl = std::cmp::min((x as u16) + count, rg as u16) as u64;
+        self.clear_dropped(new_rl, rl, rg);
 
         self.set_special(SpecialReg::RO, new_ro);
         self.set_special(SpecialReg::RS, new_ro);

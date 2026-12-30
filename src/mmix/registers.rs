@@ -226,7 +226,7 @@ impl MMix {
     /// `PUT rL,z` only ever lowers rL, to `min(z, rL)`. The registers the
     /// drop excludes from the local range become marginal and must read
     /// zero.
-    fn put_rl(&mut self, z: u64) {
+    pub(crate) fn put_rl(&mut self, z: u64) {
         let rl_old = self.get_special(SpecialReg::RL);
         let rl_new = z.min(rl_old);
         // Only the local range goes marginal: the globals $rG.. keep their
@@ -247,7 +247,7 @@ impl MMix {
     /// keep their values. A stale `rG` beyond the register file (reachable
     /// only through an unvalidated `UNSAVE`) is clamped so the sweep never
     /// indexes past it.
-    fn put_rg(&mut self, z: u64) {
+    pub(crate) fn put_rg(&mut self, z: u64) {
         let rg_old = self.get_special(SpecialReg::RG);
         let (lo, hi) = if z > rg_old { (rg_old, z) } else { (z, rg_old) };
         let hi = hi.min(self.general_regs.len() as u64);
