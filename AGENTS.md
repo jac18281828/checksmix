@@ -46,6 +46,12 @@ Establish functionality from canonical reference prior to implementation
 - Integration tests may access external files.
 - Add or update tests for every behavior change.
 
+## Documentation
+- Ship no wrong documentation. A change that makes a document untrue corrects it in
+  the same pull request.
+- Search `MMIX.md`, `README.md`, the man pages, the examples and the Emacs help in
+  `contrib/` for every statement the change affects.
+
 ## MMIX source
 
 - Write new `.mms` source in the canonical MMIXAL spelling: the base mnemonic,
