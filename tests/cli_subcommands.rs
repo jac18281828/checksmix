@@ -211,7 +211,7 @@ fn check_duplicate_global_names_both_files() {
 
 #[test]
 fn build_produces_mmo_and_run_succeeds() {
-    let tmp_mmo = std::env::temp_dir().join("checksmix_test_hello.mmo");
+    let tmp_mmo = scratch_object("hello");
 
     // build
     let build_out = checksmix()
@@ -226,10 +226,10 @@ fn build_produces_mmo_and_run_succeeds() {
         String::from_utf8_lossy(&build_out.stderr)
     );
     let stdout = String::from_utf8_lossy(&build_out.stdout);
-    let printed_path = stdout.trim();
-    assert!(
-        printed_path.ends_with("checksmix_test_hello.mmo"),
-        "build should print the output path; got: {printed_path}"
+    assert_eq!(
+        stdout.trim(),
+        tmp_mmo.to_string_lossy(),
+        "build should print the output path"
     );
     assert!(tmp_mmo.exists(), "output .mmo file must exist");
 
@@ -244,7 +244,7 @@ fn build_produces_mmo_and_run_succeeds() {
 
 #[test]
 fn run_mmo_bare_invocation() {
-    let tmp_mmo = std::env::temp_dir().join("checksmix_test_bare_run.mmo");
+    let tmp_mmo = scratch_object("bare_run");
 
     // build first so we have a known-good .mmo
     let build_status = checksmix()
@@ -385,16 +385,12 @@ fn find_lop_post(mmo_data: &[u8]) -> usize {
 #[test]
 fn each_binarys_build_of_a_program_with_a_greg_carries_it_in_the_postamble() {
     let cases: [(Command, &[&str], &str); 2] = [
-        (
-            checksmix(),
-            &["build", "-o"],
-            "checksmix_test_greg_build.mmo",
-        ),
-        (mmixasm(), &["-o"], "checksmix_test_greg_mmixasm.mmo"),
+        (checksmix(), &["build", "-o"], "greg_build"),
+        (mmixasm(), &["-o"], "greg_mmixasm"),
     ];
 
-    for (mut cmd, args, tmp_name) in cases {
-        let tmp_mmo = std::env::temp_dir().join(tmp_name);
+    for (mut cmd, args, name) in cases {
+        let tmp_mmo = scratch_object(name);
 
         let build_out = cmd
             .args(args)
@@ -736,7 +732,7 @@ fn max_steps_without_a_subcommand_stops_the_default_run() {
 
 #[test]
 fn run_max_steps_stops_a_looping_mmo_program() {
-    let tmp_mmo = std::env::temp_dir().join("checksmix_test_loop_forever.mmo");
+    let tmp_mmo = scratch_object("loop_forever");
     let build_status = checksmix()
         .args(["build", "-o"])
         .arg(&tmp_mmo)
@@ -895,7 +891,7 @@ fn check_overflowing_byte_warns_and_exits_zero() {
 
 #[test]
 fn mmixasm_overflowing_byte_warns_and_exits_zero() {
-    let tmp_mmo = std::env::temp_dir().join("checksmix_test_overflowing_byte.mmo");
+    let tmp_mmo = scratch_object("overflowing_byte");
     let out = mmixasm()
         .args(["-o"])
         .arg(&tmp_mmo)
@@ -956,7 +952,7 @@ fn run_overflowing_byte_warns_and_halts_cleanly() {
 
 #[test]
 fn mmixasm_clean_build_writes_nothing_to_stderr() {
-    let tmp_mmo = std::env::temp_dir().join("checksmix_test_mmixasm_clean_build.mmo");
+    let tmp_mmo = scratch_object("mmixasm_clean_build");
     let mut cmd = mmixasm();
     cmd.args(["-o"]).arg(&tmp_mmo).arg(fixture("hello.mms"));
     let out = hermetic_output(&mut cmd);
