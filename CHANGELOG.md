@@ -1,13 +1,32 @@
-1.0.0 (unreleased)
+1.0.0 (2026-12-31)
 
-* **Breaking: the rest of the line after a statement is a comment.** `SET $1,5 // load five`, `SET $1,5 2 apples`, `Loop // top` and an indented `* note` now assemble. An operator with blanks on both sides continues the expression, so `SET $1,2 + 3` sets 5. Four warnings report how the assembler read a line. A spaced operator takes a defined name with words after it into the expression. A spaced operator opens a comment before an undefined name with words after it, before a `(` that opens no complete expression, and, after an expression or in place of an optional operand, wherever no operand follows it. What breaks: a `;` inside a comment starts no statement, an indented line that opens with `;` is a comment, an indented line or a statement after `;` that opens with `:` and no name is an error, and an `INCLUDE` path that holds a blank needs quotes
+* **Breaking: the rest of the line after a statement is a comment.** `SET $1,5 // load five`, `SET $1,5 2 apples`, `Loop // top` and an indented `* note` now assemble. An operator with blanks on both sides continues the expression, so `SET $1,2 + 3` sets 5. Four warnings report how the assembler read a line. A spaced operator takes a defined name with words after it into the expression. A spaced operator opens a comment before an undefined name with words after it, before a `(` that opens no complete expression, and, after an expression or in place of an optional operand, wherever no operand follows it. What breaks: a `;` inside a comment starts no statement, and neither does the second of two in `;;`, an indented line that opens with `;` is a comment, an indented line or a statement after `;` that opens with `:` and no name is an error, and an `INCLUDE` path that holds a blank needs quotes
 
-* **Breaking: `SourceLoc::file` is an `Arc<str>`.** Compare it with a `&str` as `&*loc.file == "a.mms"`. Locations from one file now share its name, so `checksmix check` on 300,000 statements peaks 11 MB lower under the name `a.mms` and 40 MB lower under a 107-character path, and with a label on every line 25 MB and 83 MB lower
+* **Breaking: `SourceLoc::file` is an `Arc<str>`.** Compare it with a `&str` as `&*loc.file == "a.mms"`. Locations from one file now share its name, so `checksmix check` on 300,000 statements peaks about 10 MB lower under the name `a.mms` and 40 MB lower under a 107-character path, and with a label on every line about 25 MB and 80 MB lower
 
 * A line of many statements assembles in time proportional to its length: `checksmix check` on 40,000 instructions joined with `;` takes 0.16 s, from 5.4 s
 
 * Procedure calls run faster: a loop of 20 million calls to a small procedure runs in 0.79 s, from 1.64 s. In `mmixdb`, `set rL` and `set rG` clear the registers they drop at once
-* **Breaking: a name may hold letters of any language and emoji.** A label or other symbol starts with a letter of any language, an emoji or `_`, and goes on with those or digits, so `döngü`, `循环` and `🎉x` are names, where `şifre SET $1,5` was a comment and its instruction vanished without a message. What breaks: a comment line that opens with a word in another script or an emoji needs a `%`, as in `% 🚀 start here`. A foreign word after a lone label or after an operation with an optional operand is no longer a comment. A foreign word or an emoji after a spaced operator, as in `SET $1,5 + été`, is a name. An invisible character, a second byte order mark included, is an error before a statement, and in front of code that follows one. A line that opens with another character outside ASCII, as in `→x SET $1,5`, stays a comment and now warns when an operation follows its first word
+
+* **Breaking: a `BYTE` string assembles as its UTF-8 bytes.** `BYTE "é"` gives `C3 A9`, where it gave `E9`, so text in any language and emoji print as written, and `BYTE "é.txt",0` names that file for `Fopen`. `WYDE`, `TETRA` and `OCTA` strings keep one unit per character, and the character constant `BYTE 'é'` still gives `E9`
+
+* **Breaking: a name may hold letters of any language and emoji.** A label or other symbol starts with a letter of any language, an emoji or `_`, and goes on with those or digits, so `döngü`, `循环` and `🎉x` are names, where `şifre SET $1,5` was a comment and its instruction vanished without a message. What breaks: a comment line that opens with an accented word, a word in another script or an emoji needs a `%`, as in `% Über die Schleife` or `% 🚀 start here`. A foreign word after an operation with an optional operand is no longer a comment. A foreign word or an emoji after a spaced operator, as in `SET $1,5 + été`, is a name. An invisible character, a second byte order mark included, is an error before a statement, and in front of code that follows one. A line that opens with another character outside ASCII, as in `→x SET $1,5`, stays a comment and now warns when an operation follows its first word
+
+* **Breaking: a control character that hides code is an error.** A form feed, a vertical tab or any other control character but tab, line feed and carriage return, or the blank Braille pattern U+2800, used to drop the code behind it without a message. One in front of a statement, or between a statement and more code, is now an error. A line that holds only a form feed is still empty
+
+* **Breaking: a carriage return within a line is an error in the library too.** `MMixAssembler::parse` and `Preprocessor::write_to` return it with the file, line and column. In text passed to the library as a string, it used to read as a blank, and the rest of the line became a comment. The command-line tools have refused such a file since 0.10.0
+
+* The immediate spellings of mnemonics, such as `ADDI $1,$2,3`, are deprecated. They still assemble, to the same code and without a warning, and a later release will remove them. Write `ADD $1,$2,3`, and the assembler picks the opcode. `SETI` stays
+
+* `FCMPE` and `FEQLE` compare with `rE` exactly. A distance just over the radius used to count as inside, and the distance between two huge numbers of opposite sign could count as outside when it was inside
+
+* `FADD` and `FSUB` round correctly when `$Z` is the largest double or its negative. Some results in `ROUND_OFF`, `ROUND_UP` or `ROUND_DOWN` were one unit in the last place off
+
+* Underflow is judged after rounding, with no lower limit on the exponent, which is one of the two tests IEEE 754 defines. An inexact `FMUL`, `FDIV` or `STSF` result that is below the smallest normal number but is stored as it now raises U as well as X
+
+* With U enabled, every subnormal result of `FADD`, `FSUB`, `FMUL`, `FDIV` and `FREM` raises U. A sum or difference with a zero operand, and a subnormal remainder, raised nothing
+
+* In Emacs, indenting keeps labels in column 1: `2H`, `Loop // top`, `Lib:Sub` and a line directive used to move or split, and the program no longer assembled. A lone double quote in a comment no longer colours the lines below it, `next-error` goes to the right column, and the instruction help agrees with `MMIX.md`
 
 0.10.0 (2026-12-26)
 
@@ -30,8 +49,6 @@
 * **Breaking: a carriage return within a line is an error.** One in a comment or a string used to assemble. The error is `line 3: a carriage return within the line; save the file with LF or CRLF line endings`. A file with old Mac line endings used to assemble its first statement and drop the rest
 
 * `INCLUDE` nests at most 200 files deep, and the next one reports `INCLUDE nested more than 200 files deep`. A chain of some thousands used to overflow the stack and abort
-
-* **Breaking: a `BYTE` string assembles as its UTF-8 bytes.** `BYTE "é"` gives `C3 A9`, where it gave `E9`, so text in any language and emoji print as written, and `BYTE "é.txt",0` names that file for `Fopen`. `WYDE`, `TETRA` and `OCTA` strings keep one unit per character, and the character constant `BYTE 'é'` still gives `E9`
 
 0.9.3 (2026-12-26)
 

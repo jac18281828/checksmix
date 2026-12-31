@@ -277,10 +277,10 @@ and runs the emulator in the browser as wasm.
 
 ```toml
 # default — library plus the CLI dependency tree
-checksmix = "0.10"
+checksmix = "1.0"
 
 # library only
-checksmix = { version = "0.10", default-features = false }
+checksmix = { version = "1.0", default-features = false }
 ```
 
 Either form gives you the library. The `checksmix`, `mmixasm` and `mmixdb`
