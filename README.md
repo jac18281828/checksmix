@@ -37,7 +37,8 @@ cargo build --release          # binaries land in target/release/
 `checksmix` has 256 general-purpose registers, 32 special registers, a sparse 64-bit
 address space and the MMIXAL reference's TRAP file I/O, including `StdIn`:
 `checksmix run` feeds a guest from the shell's own stdin (see
-[`MMIX.md`](MMIX.md)'s "TRAP interface" section).
+[`MMIX.md`](https://github.com/jac18281828/checksmix/blob/main/MMIX.md)'s
+"TRAP interface" section).
 
 Assemble once and run the object file:
 
@@ -50,17 +51,17 @@ Set `RUST_LOG=checksmix=debug` to trace TRAP handling.
 
 ## Examples
 
-- [`leapyear.mms`](examples/leapyear.mms): the perpetual leap year below.
-- [`hello_halt.mms`](examples/hello_halt.mms): Hello, Halt: the smallest program that runs.
-- [`exit_code.mms`](examples/exit_code.mms): return a value to the shell.
-- [`hello_world.mms`](examples/hello_world.mms): print a string to standard output.
-- [`subroutine.mms`](examples/subroutine.mms): call a subroutine and return its result.
-- [`fibonacci.mms`](examples/fibonacci.mms): compute fib(20) in a loop and print the result.
-- [`big_fib.mms`](examples/big_fib.mms): compute fib(100) in multi-precision arithmetic.
-- [`prime.mms`](examples/prime.mms): test a number for primality, print the verdict and exit 0 if prime, 1 if not.
-- [`linked_list.mms`](examples/linked_list.mms): walk a linked list and sum its nodes.
-- [`time.mms`](examples/time.mms): read the host clock and print the Unix time.
-- [`all_instructions_test.mms`](examples/all_instructions_test.mms): run every mnemonic as a regression suite.
+- [`leapyear.mms`](https://github.com/jac18281828/checksmix/blob/main/examples/leapyear.mms): the perpetual leap year below.
+- [`hello_halt.mms`](https://github.com/jac18281828/checksmix/blob/main/examples/hello_halt.mms): Hello, Halt: the smallest program that runs.
+- [`exit_code.mms`](https://github.com/jac18281828/checksmix/blob/main/examples/exit_code.mms): return a value to the shell.
+- [`hello_world.mms`](https://github.com/jac18281828/checksmix/blob/main/examples/hello_world.mms): print a string to standard output.
+- [`subroutine.mms`](https://github.com/jac18281828/checksmix/blob/main/examples/subroutine.mms): call a subroutine and return its result.
+- [`fibonacci.mms`](https://github.com/jac18281828/checksmix/blob/main/examples/fibonacci.mms): compute fib(20) in a loop and print the result.
+- [`big_fib.mms`](https://github.com/jac18281828/checksmix/blob/main/examples/big_fib.mms): compute fib(100) in multi-precision arithmetic.
+- [`prime.mms`](https://github.com/jac18281828/checksmix/blob/main/examples/prime.mms): test a number for primality, print the verdict and exit 0 if prime, 1 if not.
+- [`linked_list.mms`](https://github.com/jac18281828/checksmix/blob/main/examples/linked_list.mms): walk a linked list and sum its nodes.
+- [`time.mms`](https://github.com/jac18281828/checksmix/blob/main/examples/time.mms): read the host clock and print the Unix time.
+- [`all_instructions_test.mms`](https://github.com/jac18281828/checksmix/blob/main/examples/all_instructions_test.mms): run every mnemonic as a regression suite.
 
 ### Perpetual leap year
 
@@ -336,9 +337,11 @@ MMIX is Knuth's "pretty clean" machine architecture, and he documented it himsel
   Volume 1 Fascicle 1, *MMIX: A RISC Computer for the New Millennium* (2005): the
   instruction set as Knuth teaches it, and the shortest path in.
 
-`checksmix` follows the same instruction set, so a program written from any of these
-runs here, `StdIn` included (see [`MMIX.md`](MMIX.md)'s "TRAP interface"
-section).
+`checksmix` follows the same instruction set. It passes a program no
+command-line arguments, so one that reads them, as Knuth's `Hello, world` does,
+needs a change.
+[`MMIX.md`](https://github.com/jac18281828/checksmix/blob/main/MMIX.md)
+describes the source language.
 
 ## Related projects
 
@@ -353,7 +356,7 @@ section).
 ## Contribute
 
 Bug reports and pull requests are welcome; see
-[`CONTRIBUTING.md`](CONTRIBUTING.md).
+[`CONTRIBUTING.md`](https://github.com/jac18281828/checksmix/blob/main/CONTRIBUTING.md).
 
 ## Tribute
 

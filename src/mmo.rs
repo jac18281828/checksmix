@@ -728,9 +728,10 @@ impl MmoDecoder {
     /// value) on success. Each run starts on a tetra boundary, so the
     /// callback also receives the zero bytes that pad a run to it, at
     /// addresses another run may already hold: it must XOR every byte into
-    /// memory, as [`MmoDecoder::load`] does, never store it. `Err` on any
-    /// shape [`crate::MMixAssembler::generate_object_code`] would not emit; see
-    /// the module docs for every rejected shape.
+    /// memory, as [`MmoDecoder::load`] does, never store it. `Err` on a
+    /// truncated file, and on any record or format version that
+    /// [`crate::MMixAssembler::generate_object_code`] does not write. Reading
+    /// stops after the postamble.
     pub fn decode<F>(&self, mut write_byte: F) -> Result<u64, String>
     where
         F: FnMut(u64, u8),
@@ -738,13 +739,12 @@ impl MmoDecoder {
         self.parse(&mut write_byte).map(|(entry, _, _)| entry)
     }
 
-    /// Load the object file into `mmix`: every byte through
-    /// [`MMix::write_loaded_byte`] (so an address assembled twice combines
-    /// by XOR, matching [`crate::debugger::write_image`]), rG set to the
-    /// postamble's *G*, and `$G..=$255` set to the postamble's values without
-    /// raising rL (every register in that range is `>= rG`). Returns the entry
-    /// point. On `Err`, `mmix` is untouched -- parsing runs to completion
-    /// before anything is applied.
+    /// Load the object file into `mmix`: every byte XORed into memory (so an
+    /// address assembled twice combines, matching [`crate::write_image`]), rG
+    /// set to the postamble's *G*, and `$G..=$255` set to the postamble's
+    /// values without raising rL (every register in that range is `>= rG`).
+    /// Returns the entry point. On `Err`, `mmix` is untouched -- parsing runs
+    /// to completion before anything is applied.
     pub fn load(&self, mmix: &mut MMix) -> Result<u64, String> {
         let mut buffered: Vec<(u64, u8)> = Vec::new();
         let mut collect = |addr: u64, byte: u8| buffered.push((addr, byte));

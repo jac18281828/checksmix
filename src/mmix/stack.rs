@@ -332,14 +332,14 @@ impl MMix {
     }
 
     /// Current call depth: the number of PUSHJ/PUSHGO frames not yet
-    /// popped. Walks the register stack down from `rO` to
-    /// [`STACK_SEGMENT_START`]: a marker octa below 256 closes out a
-    /// frame and counts; a `SAVE` context — its topmost octa never below
-    /// 256 — is skipped whole and does not count. Stops, returning the
-    /// count so far, if `rO` is ever misaligned or outside the stack
-    /// segment, or if a step's target does not lie strictly below where it
-    /// started — the walk trusts address arithmetic, never a value read
-    /// from memory, to bound itself, so no stack content can make it loop.
+    /// popped. Walks the register stack down from `rO` to the start of the
+    /// stack segment: a marker octa below 256 closes out a frame and counts; a
+    /// `SAVE` context — its topmost octa never below 256 — is skipped whole and
+    /// does not count. Stops, returning the count so far, if `rO` is ever
+    /// misaligned or outside the stack segment, or if a step's target does not
+    /// lie strictly below where it started — the walk trusts address
+    /// arithmetic, never a value read from memory, to bound itself, so no stack
+    /// content can make it loop.
     pub fn call_depth(&self) -> usize {
         let mut ro = self.get_special(SpecialReg::RO);
         let mut depth = 0;

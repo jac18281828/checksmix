@@ -342,14 +342,20 @@ impl Debugger {
         }
     }
 
+    /// Turns the GUD marker on or off. When on, a stop report at a source
+    /// line starts with gdb's `--fullname` marker, which Emacs reads to show
+    /// that line.
     pub fn set_fullname(&mut self, on: bool) {
         self.fullname = on;
     }
 
+    /// Whether the GUD marker is on.
     pub fn fullname(&self) -> bool {
         self.fullname
     }
 
+    /// Sets whether `print`, `set` and the register dump show decimal values
+    /// signed, the default, or unsigned.
     pub fn set_format(&mut self, format: ValueFormat) {
         self.format = format;
     }

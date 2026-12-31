@@ -594,6 +594,9 @@ impl TryFrom<u8> for Opcode {
     }
 }
 
+/// An MMIXAL assembler. Make one with [`new`](Self::new) or
+/// [`from_preprocessor`](Self::from_preprocessor), call
+/// [`parse`](Self::parse), then read the result.
 pub struct MMixAssembler {
     /// The source, in command-line order.
     source: Arc<preprocess::Preprocessor>,

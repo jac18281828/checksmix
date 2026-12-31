@@ -9,6 +9,7 @@ impl fmt::Display for MMix {
     }
 }
 
+/// Whether the decimal value of a register reads as signed or unsigned.
 #[derive(Copy, Clone)]
 #[non_exhaustive]
 pub enum ValueFormat {
@@ -35,6 +36,7 @@ impl<'a> fmt::Display for MMixDisplay<'a> {
 }
 
 impl MMix {
+    /// The machine state as `{}` prints it, with decimal values in `format`.
     pub fn display_with(&self, format: ValueFormat) -> MMixDisplay<'_> {
         MMixDisplay { mmix: self, format }
     }

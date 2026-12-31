@@ -200,6 +200,9 @@ struct Expansion<'a> {
 }
 
 impl Preprocessor {
+    /// An empty `Preprocessor`, to fill with
+    /// [`add_source`](Self::add_source) or
+    /// [`add_source_with_includes`](Self::add_source_with_includes).
     pub fn new() -> Self {
         Self::default()
     }

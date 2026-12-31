@@ -42,8 +42,6 @@ initial value. If several are within reach, the largest value wins. If none is,
 assembly fails with `no GREG before this instruction holds a base address 0 to
 255 bytes below` and the address.
 
-Among the immediate spellings, such as `LDOI`, only `LDAI` takes this form.
-
 ## Minimal assembly skeleton
 
 ```
@@ -380,7 +378,7 @@ prefixed by the old one unless it begins with `:`.
 
 A name may contain colons but not end with one. checksmix accepts a colon after
 a label, as in `Main: SET $1,1`, if a blank follows it. `Main:SET` is a single
-name.
+name. A label before `IS` takes no colon.
 
 ### Multi-source assembly
 
@@ -431,8 +429,7 @@ This also clears the flags and enable bits in the rest of `rA`. A value above
 `#3FFFF` halts.
 
 These instructions use the mode in `rA`: `FADD`, `FSUB`, `FMUL`, `FDIV`,
-`FSQRT`, `FINT`, `FIX`, `FIXU`, `FLOT`, `FLOTI`, `FLOTU`, `FLOTUI`, `SFLOT`,
-`SFLOTI`, `SFLOTU`, `SFLOTUI`, `STSF`, `STSFI`.
+`FSQRT`, `FINT`, `FIX`, `FIXU`, `FLOT`, `FLOTU`, `SFLOT`, `SFLOTU`, `STSF`.
 
 `FSQRT`, `FINT`, `FIX`, `FIXU` and the `FLOT` and `SFLOT` families also take an
 optional `Y` operand that sets the mode for that one instruction, as in `FIX
@@ -796,7 +793,7 @@ A value that does not fit its instruction field is an error:
 
 | Field | Range | Sites |
 | --- | --- | --- |
-| Special register | `0..31` | `GET`'s `Z`; `PUT`'s and `PUTI`'s `X` |
+| Special register | `0..31` | `GET`'s `Z`; `PUT`'s `X` |
 | Byte | `0..255` | every immediate `Z`; `X`, `Y` and `Z` of `TRAP`/`TRIP`/`SWYM`; `Y` of `NEG`/`NEGU` and of the float rounding-mode forms; `SAVE`'s `Z`; `UNSAVE`'s `X`; `X` of `POP p,yz`; the byte `X` of `PUSHJ`, `PUSHGO`, `STCO` and the cache instructions |
 | Wyde | `0..65535` | `SET` with an immediate and the sixteen wyde immediates `SETL`, `SETH`, `SETMH`, `SETML`, `INCL`, `INCH`, `INCMH`, `INCML`, `ORH`, `ORMH`, `ORML`, `ORL`, `ANDNH`, `ANDNMH`, `ANDNML`, `ANDNL`; `yz` of `TRAP`/`TRIP`/`SWYM` and `POP` |
 | Three bytes | `0..16777215` | `xyz` of `TRAP`/`TRIP`/`SWYM` and `POP`; `RESUME`; `SYNC` |
@@ -811,9 +808,9 @@ an `OCTA`.
 ## Instruction table
 
 The Mnemonic column lists each opcode by its internal name. Write what the
-Operands column shows. `$Z` there is a register and `Z` a number, and the
-assembler picks the opcode from the operand you give: `ADD $1,$2,3` assembles
-`ADDI`. It also accepts the immediate spelling, `ADDI $1,$2,3`.
+Operands column shows. `$Z` there is a register, `Z` a number and `$Z|Z` either
+one: the assembler picks the opcode, so `ADD $1,$2,3` assembles `ADDI`. Names
+like `ADDI` still assemble, but are deprecated.
 
 `addr` after a load, store, `GO`, `PUSHGO`, `LDA` or cache instruction is a
 register or an address within reach of a `GREG` base (see
@@ -840,86 +837,46 @@ a code address, whose limits are given below the table.
 | `ANDNMH` | `ANDNMH $X, YZ` | Clear bits in the medium-high wyde; the other 48 bits are preserved |
 | `ANDNML` | `ANDNML $X, YZ` | Clear bits in the medium-low wyde; the other 48 bits are preserved |
 | `ANDNL` | `ANDNL $X, YZ` | Clear bits in the low wyde; the other 48 bits are preserved |
-| `LDB` | `LDB $X, $Y, $Z` / `LDB $X, addr` | Load byte signed |
-| `LDBI` | `LDB $X, $Y, Z` | Load byte signed (immediate) |
-| `LDBU` | `LDBU $X, $Y, $Z` / `LDBU $X, addr` | Load byte unsigned |
-| `LDBUI` | `LDBU $X, $Y, Z` | Load byte unsigned (immediate) |
-| `LDW` | `LDW $X, $Y, $Z` / `LDW $X, addr` | Load wyde signed |
-| `LDWI` | `LDW $X, $Y, Z` | Load wyde signed (immediate) |
-| `LDWU` | `LDWU $X, $Y, $Z` / `LDWU $X, addr` | Load wyde unsigned |
-| `LDWUI` | `LDWU $X, $Y, Z` | Load wyde unsigned (immediate) |
-| `LDT` | `LDT $X, $Y, $Z` / `LDT $X, addr` | Load tetra signed |
-| `LDTI` | `LDT $X, $Y, Z` | Load tetra signed (immediate) |
-| `LDTU` | `LDTU $X, $Y, $Z` / `LDTU $X, addr` | Load tetra unsigned |
-| `LDTUI` | `LDTU $X, $Y, Z` | Load tetra unsigned (immediate) |
-| `LDO` | `LDO $X, $Y, $Z` / `LDO $X, addr` | Load octa |
-| `LDOI` | `LDO $X, $Y, Z` | Load octa (immediate) |
-| `LDOU` | `LDOU $X, $Y, $Z` / `LDOU $X, addr` | Load octa unsigned |
-| `LDOUI` | `LDOU $X, $Y, Z` | Load octa unsigned (immediate) |
-| `LDUNC` | `LDUNC $X, $Y, $Z` / `LDUNC $X, addr` | Load octa uncached |
-| `LDUNCI` | `LDUNC $X, $Y, Z` | Load octa uncached (immediate) |
-| `LDHT` | `LDHT $X, $Y, $Z` / `LDHT $X, addr` | Load high tetra |
-| `LDHTI` | `LDHT $X, $Y, Z` | Load high tetra (immediate) |
-| `LDSF` | `LDSF $X, $Y, $Z` / `LDSF $X, addr` | Load short float (widen f32 → f64) |
-| `LDSFI` | `LDSF $X, $Y, Z` | Load short float (immediate) |
-| `LDVTS` | `LDVTS $X, $Y, $Z` / `LDVTS $X, addr` | Load virtual translation status; always 0 in checksmix |
-| `LDVTSI` | `LDVTS $X, $Y, Z` | Load virtual translation status (immediate); always 0 in checksmix |
-| `CSWAP` | `CSWAP $X, $Y, $Z` / `CSWAP $X, addr` | Compare and swap: if `M8[$Y+$Z] = rP`, store `$X` there and set `$X ← 1`; otherwise `rP ← M8[$Y+$Z]` and `$X ← 0` |
-| `CSWAPI` | `CSWAP $X, $Y, Z` | Compare and swap (immediate), with `M8[$Y+Z]` |
-| `LDA` | `LDA $X, $Y, $Z` / `LDA $X, addr` | Load address of `$Y + $Z`; the same instruction as `ADDU` |
-| `LDAI` | `LDA $X, $Y, Z` / `LDAI $X, addr` | Load address of `$Y + Z`; the same instruction as `ADDU` immediate |
-| `STB` | `STB $X, $Y, $Z` / `STB $X, addr` | Store byte signed |
-| `STBI` | `STB $X, $Y, Z` | Store byte signed (immediate) |
-| `STBU` | `STBU $X, $Y, $Z` / `STBU $X, addr` | Store byte unsigned |
-| `STBUI` | `STBU $X, $Y, Z` | Store byte unsigned (immediate) |
-| `STW` | `STW $X, $Y, $Z` / `STW $X, addr` | Store wyde signed |
-| `STWI` | `STW $X, $Y, Z` | Store wyde signed (immediate) |
-| `STWU` | `STWU $X, $Y, $Z` / `STWU $X, addr` | Store wyde unsigned |
-| `STWUI` | `STWU $X, $Y, Z` | Store wyde unsigned (immediate) |
-| `STT` | `STT $X, $Y, $Z` / `STT $X, addr` | Store tetra signed |
-| `STTI` | `STT $X, $Y, Z` | Store tetra signed (immediate) |
-| `STTU` | `STTU $X, $Y, $Z` / `STTU $X, addr` | Store tetra unsigned |
-| `STTUI` | `STTU $X, $Y, Z` | Store tetra unsigned (immediate) |
-| `STO` | `STO $X, $Y, $Z` / `STO $X, addr` | Store octa |
-| `STOI` | `STO $X, $Y, Z` | Store octa (immediate) |
-| `STOU` | `STOU $X, $Y, $Z` / `STOU $X, addr` | Store octa unsigned |
-| `STOUI` | `STOU $X, $Y, Z` | Store octa unsigned (immediate) |
-| `STUNC` | `STUNC $X, $Y, $Z` / `STUNC $X, addr` | Store octa uncached |
-| `STUNCI` | `STUNC $X, $Y, Z` | Store octa uncached (immediate) |
-| `STCO` | `STCO X, $Y, $Z` / `STCO X, addr` | Store the byte `X` as an octabyte |
-| `STCOI` | `STCO X, $Y, Z` | Store the byte `X` as an octabyte (immediate) |
-| `STHT` | `STHT $X, $Y, $Z` / `STHT $X, addr` | Store high tetra |
-| `STHTI` | `STHT $X, $Y, Z` | Store high tetra (immediate) |
-| `STSF` | `STSF $X, $Y, $Z` / `STSF $X, addr` | Store short float (narrow f64 → f32, honors rA rounding) |
-| `STSFI` | `STSF $X, $Y, Z` | Store short float (immediate) |
-| `ADD` | `ADD $X, $Y, $Z` | Add signed (sets overflow) |
-| `ADDI` | `ADD $X, $Y, Z` | Add signed immediate |
-| `ADDU` | `ADDU $X, $Y, $Z` | Add unsigned (wrapping, same as LDA) |
-| `ADDUI` | `ADDU $X, $Y, Z` | Add unsigned immediate |
-| `ADDU2` | `2ADDU $X, $Y, $Z` | `$X = 2*$Y + $Z` unsigned |
-| `ADDU2I` | `2ADDU $X, $Y, Z` | `$X = 2*$Y + Z` unsigned |
-| `ADDU4` | `4ADDU $X, $Y, $Z` | `$X = 4*$Y + $Z` unsigned |
-| `ADDU4I` | `4ADDU $X, $Y, Z` | `$X = 4*$Y + Z` unsigned |
-| `ADDU8` | `8ADDU $X, $Y, $Z` | `$X = 8*$Y + $Z` unsigned |
-| `ADDU8I` | `8ADDU $X, $Y, Z` | `$X = 8*$Y + Z` unsigned |
-| `ADDU16` | `16ADDU $X, $Y, $Z` | `$X = 16*$Y + $Z` unsigned |
-| `ADDU16I` | `16ADDU $X, $Y, Z` | `$X = 16*$Y + Z` unsigned |
-| `SUB` | `SUB $X, $Y, $Z` | Subtract signed (sets overflow) |
-| `SUBI` | `SUB $X, $Y, Z` | Subtract signed immediate |
-| `SUBU` | `SUBU $X, $Y, $Z` | Subtract unsigned (wrapping) |
-| `SUBUI` | `SUBU $X, $Y, Z` | Subtract unsigned immediate |
-| `NEG` | `NEG $X, Y, $Z` / `NEG $X, $Z` | `$X = Y − $Z` signed (Y is a number; omitted Y is 0) |
-| `NEGI` | `NEG $X, Y, Z` | `$X = Y − Z` signed |
-| `NEGU` | `NEGU $X, Y, $Z` / `NEGU $X, $Z` | `$X = Y − $Z` unsigned (omitted Y is 0) |
-| `NEGUI` | `NEGU $X, Y, Z` | `$X = Y − Z` unsigned |
-| `MUL` | `MUL $X, $Y, $Z` | Multiply signed |
-| `MULI` | `MUL $X, $Y, Z` | Multiply signed immediate |
-| `MULU` | `MULU $X, $Y, $Z` | Multiply unsigned (high half in rH) |
-| `MULUI` | `MULU $X, $Y, Z` | Multiply unsigned immediate |
-| `DIV` | `DIV $X, $Y, $Z` | Divide signed (remainder in rR) |
-| `DIVI` | `DIV $X, $Y, Z` | Divide signed immediate |
-| `DIVU` | `DIVU $X, $Y, $Z` | Divide unsigned: `rD` and `$Y` together are the 128-bit dividend (remainder in rR) |
-| `DIVUI` | `DIVU $X, $Y, Z` | Divide unsigned immediate |
+| `LDB` | `LDB $X, $Y, $Z\|Z` / `LDB $X, addr` | Load byte signed |
+| `LDBU` | `LDBU $X, $Y, $Z\|Z` / `LDBU $X, addr` | Load byte unsigned |
+| `LDW` | `LDW $X, $Y, $Z\|Z` / `LDW $X, addr` | Load wyde signed |
+| `LDWU` | `LDWU $X, $Y, $Z\|Z` / `LDWU $X, addr` | Load wyde unsigned |
+| `LDT` | `LDT $X, $Y, $Z\|Z` / `LDT $X, addr` | Load tetra signed |
+| `LDTU` | `LDTU $X, $Y, $Z\|Z` / `LDTU $X, addr` | Load tetra unsigned |
+| `LDO` | `LDO $X, $Y, $Z\|Z` / `LDO $X, addr` | Load octa |
+| `LDOU` | `LDOU $X, $Y, $Z\|Z` / `LDOU $X, addr` | Load octa unsigned |
+| `LDUNC` | `LDUNC $X, $Y, $Z\|Z` / `LDUNC $X, addr` | Load octa uncached |
+| `LDHT` | `LDHT $X, $Y, $Z\|Z` / `LDHT $X, addr` | Load high tetra |
+| `LDSF` | `LDSF $X, $Y, $Z\|Z` / `LDSF $X, addr` | Load short float (widen f32 → f64) |
+| `LDVTS` | `LDVTS $X, $Y, $Z\|Z` / `LDVTS $X, addr` | Load virtual translation status; always 0 in checksmix |
+| `CSWAP` | `CSWAP $X, $Y, $Z\|Z` / `CSWAP $X, addr` | Compare and swap: if `M8[$Y+$Z] = rP`, store `$X` there and set `$X ← 1`; otherwise `rP ← M8[$Y+$Z]` and `$X ← 0` |
+| `LDA` | `LDA $X, $Y, $Z\|Z` / `LDA $X, addr` | Load address of `$Y + $Z`; the same instruction as `ADDU` |
+| `STB` | `STB $X, $Y, $Z\|Z` / `STB $X, addr` | Store byte signed |
+| `STBU` | `STBU $X, $Y, $Z\|Z` / `STBU $X, addr` | Store byte unsigned |
+| `STW` | `STW $X, $Y, $Z\|Z` / `STW $X, addr` | Store wyde signed |
+| `STWU` | `STWU $X, $Y, $Z\|Z` / `STWU $X, addr` | Store wyde unsigned |
+| `STT` | `STT $X, $Y, $Z\|Z` / `STT $X, addr` | Store tetra signed |
+| `STTU` | `STTU $X, $Y, $Z\|Z` / `STTU $X, addr` | Store tetra unsigned |
+| `STO` | `STO $X, $Y, $Z\|Z` / `STO $X, addr` | Store octa |
+| `STOU` | `STOU $X, $Y, $Z\|Z` / `STOU $X, addr` | Store octa unsigned |
+| `STUNC` | `STUNC $X, $Y, $Z\|Z` / `STUNC $X, addr` | Store octa uncached |
+| `STCO` | `STCO X, $Y, $Z\|Z` / `STCO X, addr` | Store the byte `X` as an octabyte |
+| `STHT` | `STHT $X, $Y, $Z\|Z` / `STHT $X, addr` | Store high tetra |
+| `STSF` | `STSF $X, $Y, $Z\|Z` / `STSF $X, addr` | Store short float (narrow f64 → f32, honors rA rounding) |
+| `ADD` | `ADD $X, $Y, $Z\|Z` | Add signed (sets overflow) |
+| `ADDU` | `ADDU $X, $Y, $Z\|Z` | Add unsigned (wrapping, same as LDA) |
+| `ADDU2` | `2ADDU $X, $Y, $Z\|Z` | `$X = 2*$Y + $Z` unsigned |
+| `ADDU4` | `4ADDU $X, $Y, $Z\|Z` | `$X = 4*$Y + $Z` unsigned |
+| `ADDU8` | `8ADDU $X, $Y, $Z\|Z` | `$X = 8*$Y + $Z` unsigned |
+| `ADDU16` | `16ADDU $X, $Y, $Z\|Z` | `$X = 16*$Y + $Z` unsigned |
+| `SUB` | `SUB $X, $Y, $Z\|Z` | Subtract signed (sets overflow) |
+| `SUBU` | `SUBU $X, $Y, $Z\|Z` | Subtract unsigned (wrapping) |
+| `NEG` | `NEG $X, Y, $Z\|Z` / `NEG $X, $Z\|Z` | `$X = Y − $Z` signed (Y is a number; omitted Y is 0) |
+| `NEGU` | `NEGU $X, Y, $Z\|Z` / `NEGU $X, $Z\|Z` | `$X = Y − $Z` unsigned (omitted Y is 0) |
+| `MUL` | `MUL $X, $Y, $Z\|Z` | Multiply signed |
+| `MULU` | `MULU $X, $Y, $Z\|Z` | Multiply unsigned (high half in rH) |
+| `DIV` | `DIV $X, $Y, $Z\|Z` | Divide signed (remainder in rR) |
+| `DIVU` | `DIVU $X, $Y, $Z\|Z` | Divide unsigned: `rD` and `$Y` together are the 128-bit dividend (remainder in rR) |
 | `FCMP` | `FCMP $X, $Y, $Z` | Floating compare: `$X` = −1/0/+1; unordered operands give 0 and raise I |
 | `FUN` | `FUN $X, $Y, $Z` | Floating unordered: `$X` = 1 if either operand is a NaN, else 0 |
 | `FEQL` | `FEQL $X, $Y, $Z` | Floating equal: `$X` = 1 if equal, else 0 |
@@ -935,58 +892,32 @@ a code address, whose limits are given below the table.
 | `FINT` | `FINT $X, $Z` / `FINT $X, Y, $Z` | Round float to integer (honors rA rounding; Y = mode override) |
 | `FIX` | `FIX $X, $Z` / `FIX $X, Y, $Z` | Convert float → signed integer (honors rA rounding; Y = mode override) |
 | `FIXU` | `FIXU $X, $Z` / `FIXU $X, Y, $Z` | Convert float → unsigned integer, reduced mod 2^64 (honors rA rounding; Y = mode override) |
-| `FLOT` | `FLOT $X, $Z` / `FLOT $X, Y, $Z` | Convert signed integer → float (honors rA rounding; Y = mode override) |
-| `FLOTI` | `FLOT $X, Z` / `FLOT $X, Y, Z` | Convert signed integer → float immediate (honors rA rounding; Y = mode override) |
-| `FLOTU` | `FLOTU $X, $Z` / `FLOTU $X, Y, $Z` | Convert unsigned integer → float (honors rA rounding; Y = mode override) |
-| `FLOTUI` | `FLOTU $X, Z` / `FLOTU $X, Y, Z` | Convert unsigned integer → float immediate (honors rA rounding; Y = mode override) |
-| `SFLOT` | `SFLOT $X, $Z` / `SFLOT $X, Y, $Z` | Convert signed integer → short float (honors rA rounding; Y = mode override) |
-| `SFLOTI` | `SFLOT $X, Z` / `SFLOT $X, Y, Z` | Convert signed integer → short float immediate (honors rA rounding; Y = mode override) |
-| `SFLOTU` | `SFLOTU $X, $Z` / `SFLOTU $X, Y, $Z` | Convert unsigned integer → short float (honors rA rounding; Y = mode override) |
-| `SFLOTUI` | `SFLOTU $X, Z` / `SFLOTU $X, Y, Z` | Convert unsigned integer → short float immediate (honors rA rounding; Y = mode override) |
-| `CMP` | `CMP $X, $Y, $Z` | Compare signed: `$X` = −1/0/+1 |
-| `CMPI` | `CMP $X, $Y, Z` | Compare signed immediate |
-| `CMPU` | `CMPU $X, $Y, $Z` | Compare unsigned: `$X` = −1/0/+1 |
-| `CMPUI` | `CMPU $X, $Y, Z` | Compare unsigned immediate |
-| `AND` | `AND $X, $Y, $Z` | Bitwise AND |
-| `ANDI` | `AND $X, $Y, Z` | Bitwise AND immediate |
-| `OR` | `OR $X, $Y, $Z` | Bitwise OR |
-| `ORI` | `OR $X, $Y, Z` | Bitwise OR immediate |
-| `XOR` | `XOR $X, $Y, $Z` | Bitwise XOR |
-| `XORI` | `XOR $X, $Y, Z` | Bitwise XOR immediate |
-| `ANDN` | `ANDN $X, $Y, $Z` | Bitwise AND-NOT (`$Y & ~$Z`) |
-| `ANDNI` | `ANDN $X, $Y, Z` | Bitwise AND-NOT immediate |
-| `ORN` | `ORN $X, $Y, $Z` | Bitwise OR-NOT (`$Y \| ~$Z`) |
-| `ORNI` | `ORN $X, $Y, Z` | Bitwise OR-NOT immediate |
-| `NAND` | `NAND $X, $Y, $Z` | Bitwise NAND |
-| `NANDI` | `NAND $X, $Y, Z` | Bitwise NAND immediate |
-| `NOR` | `NOR $X, $Y, $Z` | Bitwise NOR |
-| `NORI` | `NOR $X, $Y, Z` | Bitwise NOR immediate |
-| `NXOR` | `NXOR $X, $Y, $Z` | Bitwise XNOR |
-| `NXORI` | `NXOR $X, $Y, Z` | Bitwise XNOR immediate |
-| `MUX` | `MUX $X, $Y, $Z` | Bitwise multiplex using rM mask |
-| `MUXI` | `MUX $X, $Y, Z` | Bitwise multiplex immediate |
-| `BDIF` | `BDIF $X, $Y, $Z` | Byte difference (saturating, each byte) |
-| `BDIFI` | `BDIF $X, $Y, Z` | Byte difference immediate; Z is the octabyte `#00…0Z`, so only the low byte subtracts |
-| `WDIF` | `WDIF $X, $Y, $Z` | Wyde difference (saturating) |
-| `WDIFI` | `WDIF $X, $Y, Z` | Wyde difference immediate; Z is the octabyte `#00…0Z`, so only the low wyde subtracts |
-| `TDIF` | `TDIF $X, $Y, $Z` | Tetra difference (saturating) |
-| `TDIFI` | `TDIF $X, $Y, Z` | Tetra difference immediate; Z is the octabyte `#00…0Z`, so only the low tetra subtracts |
-| `ODIF` | `ODIF $X, $Y, $Z` | Octa difference (saturating) |
-| `ODIFI` | `ODIF $X, $Y, Z` | Octa difference immediate |
-| `SADD` | `SADD $X, $Y, $Z` | Sideways add (population count of `$Y & ~$Z`) |
-| `SADDI` | `SADD $X, $Y, Z` | Sideways add immediate |
-| `MOR` | `MOR $X, $Y, $Z` | Matrix OR (boolean 8×8 matrix multiply) |
-| `MORI` | `MOR $X, $Y, Z` | Matrix OR immediate |
-| `MXOR` | `MXOR $X, $Y, $Z` | Matrix XOR |
-| `MXORI` | `MXOR $X, $Y, Z` | Matrix XOR immediate |
-| `SL` | `SL $X, $Y, $Z` | Shift left (signed, sets overflow) |
-| `SLI` | `SL $X, $Y, Z` | Shift left immediate |
-| `SLU` | `SLU $X, $Y, $Z` | Shift left unsigned |
-| `SLUI` | `SLU $X, $Y, Z` | Shift left unsigned immediate |
-| `SR` | `SR $X, $Y, $Z` | Shift right signed (arithmetic) |
-| `SRI` | `SR $X, $Y, Z` | Shift right signed immediate |
-| `SRU` | `SRU $X, $Y, $Z` | Shift right unsigned (logical) |
-| `SRUI` | `SRU $X, $Y, Z` | Shift right unsigned immediate |
+| `FLOT` | `FLOT $X, $Z\|Z` / `FLOT $X, Y, $Z\|Z` | Convert signed integer → float (honors rA rounding; Y = mode override) |
+| `FLOTU` | `FLOTU $X, $Z\|Z` / `FLOTU $X, Y, $Z\|Z` | Convert unsigned integer → float (honors rA rounding; Y = mode override) |
+| `SFLOT` | `SFLOT $X, $Z\|Z` / `SFLOT $X, Y, $Z\|Z` | Convert signed integer → short float (honors rA rounding; Y = mode override) |
+| `SFLOTU` | `SFLOTU $X, $Z\|Z` / `SFLOTU $X, Y, $Z\|Z` | Convert unsigned integer → short float (honors rA rounding; Y = mode override) |
+| `CMP` | `CMP $X, $Y, $Z\|Z` | Compare signed: `$X` = −1/0/+1 |
+| `CMPU` | `CMPU $X, $Y, $Z\|Z` | Compare unsigned: `$X` = −1/0/+1 |
+| `AND` | `AND $X, $Y, $Z\|Z` | Bitwise AND |
+| `OR` | `OR $X, $Y, $Z\|Z` | Bitwise OR |
+| `XOR` | `XOR $X, $Y, $Z\|Z` | Bitwise XOR |
+| `ANDN` | `ANDN $X, $Y, $Z\|Z` | Bitwise AND-NOT (`$Y & ~$Z`) |
+| `ORN` | `ORN $X, $Y, $Z\|Z` | Bitwise OR-NOT (`$Y \| ~$Z`) |
+| `NAND` | `NAND $X, $Y, $Z\|Z` | Bitwise NAND |
+| `NOR` | `NOR $X, $Y, $Z\|Z` | Bitwise NOR |
+| `NXOR` | `NXOR $X, $Y, $Z\|Z` | Bitwise XNOR |
+| `MUX` | `MUX $X, $Y, $Z\|Z` | Bitwise multiplex using rM mask |
+| `BDIF` | `BDIF $X, $Y, $Z\|Z` | Byte difference (saturating, each byte); a number `Z` is the octabyte `#00…0Z`, so only its low byte subtracts |
+| `WDIF` | `WDIF $X, $Y, $Z\|Z` | Wyde difference (saturating); a number `Z` is the octabyte `#00…0Z`, so only its low wyde subtracts |
+| `TDIF` | `TDIF $X, $Y, $Z\|Z` | Tetra difference (saturating); a number `Z` is the octabyte `#00…0Z`, so only its low tetra subtracts |
+| `ODIF` | `ODIF $X, $Y, $Z\|Z` | Octa difference (saturating) |
+| `SADD` | `SADD $X, $Y, $Z\|Z` | Sideways add (population count of `$Y & ~$Z`) |
+| `MOR` | `MOR $X, $Y, $Z\|Z` | Matrix OR (boolean 8×8 matrix multiply) |
+| `MXOR` | `MXOR $X, $Y, $Z\|Z` | Matrix XOR |
+| `SL` | `SL $X, $Y, $Z\|Z` | Shift left (signed, sets overflow) |
+| `SLU` | `SLU $X, $Y, $Z\|Z` | Shift left unsigned |
+| `SR` | `SR $X, $Y, $Z\|Z` | Shift right signed (arithmetic) |
+| `SRU` | `SRU $X, $Y, $Z\|Z` | Shift right unsigned (logical) |
 | `JMP` | `JMP addr` | Unconditional jump (24-bit relative offset) |
 | `JMPB` | `JMPB addr` | Unconditional jump, backward target required |
 | `BN` | `BN $X, addr` | Branch if `$X < 0` |
@@ -1021,50 +952,31 @@ a code address, whose limits are given below the table.
 | `PBNPB` | `PBNPB $X, addr` | Probable branch if non-positive (backward target required) |
 | `PBEV` | `PBEV $X, addr` | Probable branch if even |
 | `PBEVB` | `PBEVB $X, addr` | Probable branch if even (backward target required) |
-| `CSN` | `CSN $X, $Y, $Z` | Conditional set if `$Y < 0` |
-| `CSNI` | `CSNI $X, $Y, Z` | Conditional set if `$Y < 0` (immediate) |
-| `CSZ` | `CSZ $X, $Y, $Z` | Conditional set if `$Y == 0` |
-| `CSZI` | `CSZI $X, $Y, Z` | Conditional set if `$Y == 0` (immediate) |
-| `CSP` | `CSP $X, $Y, $Z` | Conditional set if `$Y > 0` |
-| `CSPI` | `CSPI $X, $Y, Z` | Conditional set if `$Y > 0` (immediate) |
-| `CSOD` | `CSOD $X, $Y, $Z` | Conditional set if `$Y` is odd |
-| `CSODI` | `CSODI $X, $Y, Z` | Conditional set if `$Y` is odd (immediate) |
-| `CSNN` | `CSNN $X, $Y, $Z` | Conditional set if `$Y >= 0` |
-| `CSNNI` | `CSNNI $X, $Y, Z` | Conditional set if `$Y >= 0` (immediate) |
-| `CSNZ` | `CSNZ $X, $Y, $Z` | Conditional set if `$Y != 0` |
-| `CSNZI` | `CSNZI $X, $Y, Z` | Conditional set if `$Y != 0` (immediate) |
-| `CSNP` | `CSNP $X, $Y, $Z` | Conditional set if `$Y <= 0` |
-| `CSNPI` | `CSNPI $X, $Y, Z` | Conditional set if `$Y <= 0` (immediate) |
-| `CSEV` | `CSEV $X, $Y, $Z` | Conditional set if `$Y` is even |
-| `CSEVI` | `CSEVI $X, $Y, Z` | Conditional set if `$Y` is even (immediate) |
-| `ZSN` | `ZSN $X, $Y, $Z` | Zero or set `$Z` into `$X` if `$Y < 0` |
-| `ZSNI` | `ZSNI $X, $Y, Z` | Zero or set immediate if `$Y < 0` |
-| `ZSZ` | `ZSZ $X, $Y, $Z` | Zero or set if `$Y == 0` |
-| `ZSZI` | `ZSZI $X, $Y, Z` | Zero or set immediate if `$Y == 0` |
-| `ZSP` | `ZSP $X, $Y, $Z` | Zero or set if `$Y > 0` |
-| `ZSPI` | `ZSPI $X, $Y, Z` | Zero or set immediate if `$Y > 0` |
-| `ZSOD` | `ZSOD $X, $Y, $Z` | Zero or set if `$Y` is odd |
-| `ZSODI` | `ZSODI $X, $Y, Z` | Zero or set immediate if `$Y` is odd |
-| `ZSNN` | `ZSNN $X, $Y, $Z` | Zero or set if `$Y >= 0` |
-| `ZSNNI` | `ZSNNI $X, $Y, Z` | Zero or set immediate if `$Y >= 0` |
-| `ZSNZ` | `ZSNZ $X, $Y, $Z` | Zero or set if `$Y != 0` |
-| `ZSNZI` | `ZSNZI $X, $Y, Z` | Zero or set immediate if `$Y != 0` |
-| `ZSNP` | `ZSNP $X, $Y, $Z` | Zero or set if `$Y <= 0` |
-| `ZSNPI` | `ZSNPI $X, $Y, Z` | Zero or set immediate if `$Y <= 0` |
-| `ZSEV` | `ZSEV $X, $Y, $Z` | Zero or set if `$Y` is even |
-| `ZSEVI` | `ZSEVI $X, $Y, Z` | Zero or set immediate if `$Y` is even |
+| `CSN` | `CSN $X, $Y, $Z\|Z` | Conditional set if `$Y < 0` |
+| `CSZ` | `CSZ $X, $Y, $Z\|Z` | Conditional set if `$Y == 0` |
+| `CSP` | `CSP $X, $Y, $Z\|Z` | Conditional set if `$Y > 0` |
+| `CSOD` | `CSOD $X, $Y, $Z\|Z` | Conditional set if `$Y` is odd |
+| `CSNN` | `CSNN $X, $Y, $Z\|Z` | Conditional set if `$Y >= 0` |
+| `CSNZ` | `CSNZ $X, $Y, $Z\|Z` | Conditional set if `$Y != 0` |
+| `CSNP` | `CSNP $X, $Y, $Z\|Z` | Conditional set if `$Y <= 0` |
+| `CSEV` | `CSEV $X, $Y, $Z\|Z` | Conditional set if `$Y` is even |
+| `ZSN` | `ZSN $X, $Y, $Z\|Z` | Zero or set `$Z` into `$X` if `$Y < 0` |
+| `ZSZ` | `ZSZ $X, $Y, $Z\|Z` | Zero or set if `$Y == 0` |
+| `ZSP` | `ZSP $X, $Y, $Z\|Z` | Zero or set if `$Y > 0` |
+| `ZSOD` | `ZSOD $X, $Y, $Z\|Z` | Zero or set if `$Y` is odd |
+| `ZSNN` | `ZSNN $X, $Y, $Z\|Z` | Zero or set if `$Y >= 0` |
+| `ZSNZ` | `ZSNZ $X, $Y, $Z\|Z` | Zero or set if `$Y != 0` |
+| `ZSNP` | `ZSNP $X, $Y, $Z\|Z` | Zero or set if `$Y <= 0` |
+| `ZSEV` | `ZSEV $X, $Y, $Z\|Z` | Zero or set if `$Y` is even |
 | `PUSHJ` | `PUSHJ X, addr` | Push registers and jump; return address in `rJ` |
 | `PUSHJB` | `PUSHJB X, addr` | Push registers and jump (backward target required) |
-| `PUSHGO` | `PUSHGO X, $Y, $Z` / `PUSHGO X, addr` | Push registers and jump to `$Y + $Z`; return address in `rJ` |
-| `PUSHGOI` | `PUSHGO X, $Y, Z` | Push registers and jump to `$Y + Z`; return address in `rJ` |
+| `PUSHGO` | `PUSHGO X, $Y, $Z\|Z` / `PUSHGO X, addr` | Push registers and jump to `$Y + $Z`; return address in `rJ` |
 | `POP` | `POP X, YZ` / `POP xyz` / `POP` | Pop registers and return X values (see [Register stack](#register-stack)); bare `POP` is `POP 0,0` |
-| `GO` | `GO $X, $Y, $Z` / `GO $X, addr` | Jump to `$Y + $Z`; save next PC in `$X` |
-| `GOI` | `GO $X, $Y, Z` | Jump to `$Y + Z`; save next PC in `$X` |
+| `GO` | `GO $X, $Y, $Z\|Z` / `GO $X, addr` | Jump to `$Y + $Z`; save next PC in `$X` |
 | `GETA` | `GETA $X, addr` | Get relative address into `$X` |
 | `GETAB` | `GETAB $X, addr` | Get relative address (backward target required) |
-| `GET` | `GET $X, Z` | Read special register Z into `$X` |
-| `PUT` | `PUT X, $Z` | Write `$Z` into special register X; registers 8–18 (`rC rN rO rS rI rT rTT rK rQ rU rV`) are read-only and halt; `rG` must be 32–255 and at least `rL`; `rA` at most `#3FFFF` |
-| `PUTI` | `PUT X, Z` | Write immediate Z into special register X; same limits as `PUT` |
+| `GET` | `GET $X, Z` | Read special register Z into `$X`; `rU` and `rI` never advance |
+| `PUT` | `PUT X, $Z\|Z` | Write `$Z` into special register X; registers 8–18 (`rC rN rO rS rI rT rTT rK rQ rU rV`) are read-only and halt; `rG` must be 32–255 and at least `rL`; `rA` at most `#3FFFF` |
 | `SAVE` | `SAVE $X, 0` | Push the context onto the register stack; `$X` must be global and receives its address |
 | `UNSAVE` | `UNSAVE 0, $Z` / `UNSAVE $Z` | Restore the context that `$Z` addresses |
 | `RESUME` | `RESUME XYZ` / `RESUME` | Resume after a trip; bare `RESUME` is `RESUME 0` |
@@ -1073,16 +985,11 @@ a code address, whose limits are given below the table.
 | `TRIP` | `TRIP X, Y, Z` / `TRIP X, YZ` / `TRIP XYZ` / `TRIP` | Trip to the handler at `#00` (see [User trips](#user-trips)); bare `TRIP` is `TRIP 0,0,0` |
 | `SYNC` | `SYNC XYZ` / `SYNC` | Synchronize; `XYZ` from 0 to 3 has no effect in checksmix, and a larger one halts; bare `SYNC` is `SYNC 0` |
 | `SWYM` | `SWYM` / `SWYM X` / `SWYM X, YZ` / `SWYM X, Y, Z` | Sympathize with your machinery (no-op) |
-| `PRELD` | `PRELD X, $Y, $Z` / `PRELD X, addr` | Prefetch data; no effect in checksmix |
-| `PRELDI` | `PRELD X, $Y, Z` | Prefetch data (immediate); no effect in checksmix |
-| `PREGO` | `PREGO X, $Y, $Z` / `PREGO X, addr` | Prefetch for execution; no effect in checksmix |
-| `PREGOI` | `PREGO X, $Y, Z` | Prefetch for execution (immediate); no effect in checksmix |
-| `PREST` | `PREST X, $Y, $Z` / `PREST X, addr` | Prestore data; no effect in checksmix |
-| `PRESTI` | `PREST X, $Y, Z` | Prestore data (immediate); no effect in checksmix |
-| `SYNCD` | `SYNCD X, $Y, $Z` / `SYNCD X, addr` | Synchronize data cache; no effect in checksmix |
-| `SYNCDI` | `SYNCD X, $Y, Z` | Synchronize data cache (immediate); no effect in checksmix |
-| `SYNCID` | `SYNCID X, $Y, $Z` / `SYNCID X, addr` | Synchronize instruction and data caches; no effect in checksmix |
-| `SYNCIDI` | `SYNCID X, $Y, Z` | Synchronize instruction and data caches (immediate); no effect in checksmix |
+| `PRELD` | `PRELD X, $Y, $Z\|Z` / `PRELD X, addr` | Prefetch data; no effect in checksmix |
+| `PREGO` | `PREGO X, $Y, $Z\|Z` / `PREGO X, addr` | Prefetch for execution; no effect in checksmix |
+| `PREST` | `PREST X, $Y, $Z\|Z` / `PREST X, addr` | Prestore data; no effect in checksmix |
+| `SYNCD` | `SYNCD X, $Y, $Z\|Z` / `SYNCD X, addr` | Synchronize data cache; no effect in checksmix |
+| `SYNCID` | `SYNCID X, $Y, $Z\|Z` / `SYNCID X, addr` | Synchronize instruction and data caches; no effect in checksmix |
 
 **Byte counts.** In `PRELD`, `PREGO`, `PREST`, `SYNCD` and `SYNCID`, `X` is a
 count: `PRELD X,$Y,$Z` covers the `X+1` bytes from `M[$Y+$Z]` to `M[$Y+$Z+X]`.
@@ -1101,3 +1008,15 @@ write `GETA`, `JMP` or `BZ` for either direction. The spellings that end in `B`,
 such as `GETAB`, accept only a target behind the instruction. A target that is
 out of reach, misaligned or in the wrong direction is an error. To reach
 farther, load the address with `SETI` or `LDA`, and jump to it with `GO`.
+
+## Compatibility
+
+checksmix follows IEEE 754 for floating-point arithmetic. We chose it because
+[the definition of MMIX](https://mmix.cs.hm.edu/doc/mmix-doc.pdf) calls for it:
+"Floating point arithmetic conforming to the famous IEEE/ANSI Standard 754".
+Another MMIX implementation, or another processor, may give a different result
+in rare cases. Two examples, where MMIXware differs:
+
+- `FIX`, `FIXU` and `FINT` raise the inexact event X when they have to round.
+- The result of a floating overflow depends on the rounding mode (see
+  [rA event flags](#ra-event-flags)).

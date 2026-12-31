@@ -153,8 +153,8 @@ impl MMix {
     /// The installed [`Host`], for a caller that needs to reach it after
     /// construction rather than keeping a shared handle.
     ///
-    /// [`Host`] requires [`Any`], so an embedder can recover its concrete
-    /// host type:
+    /// [`Host`] requires [`Any`](std::any::Any), so an embedder can recover
+    /// its concrete host type:
     ///
     /// ```
     /// # use checksmix::{Host, MMix};

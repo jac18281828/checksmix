@@ -38,7 +38,7 @@ use std::time::SystemTime;
 /// Because `MMix` stores the host as `Box<dyn Host>`, it is none of `Send`,
 /// `Sync`, `UnwindSafe`, or `RefUnwindSafe`. The intended embedders are
 /// single-threaded — a browser playground, a test harness — and capture into
-/// `Rc<RefCell<_>>`; see the [`MMix`] docs.
+/// `Rc<RefCell<_>>`; see the [`MMix`](crate::MMix) docs.
 ///
 /// ```
 /// use checksmix::{Host, MMix, TrapCode};

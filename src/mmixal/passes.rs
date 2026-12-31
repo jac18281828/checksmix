@@ -64,6 +64,11 @@ impl MMixAssembler {
         self.warnings.clear();
     }
 
+    /// Assembles every source added so far.
+    ///
+    /// # Errors
+    ///
+    /// The first error, as `file:line:col: message`.
     pub fn parse(&mut self) -> Result<(), String> {
         self.reset_parse_state();
 
