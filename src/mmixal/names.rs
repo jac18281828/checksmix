@@ -79,9 +79,25 @@ pub(super) fn blank_invisibles(text: &str) -> Option<(String, usize, char)> {
     first.map(|(at, character)| (blanked, at, character))
 }
 
-/// Whether `character` shows nothing on the screen, outside ASCII.
+/// Whether `character` shows nothing on the screen and is no space, tab, line
+/// feed or carriage return: a control character, the blank Braille pattern, or
+/// white space or a default ignorable outside ASCII.
 pub(super) fn can_hide(character: char) -> bool {
-    !character.is_ascii() && (WHITE_SPACE(character) || DEFAULT_IGNORABLE_CODE_POINT(character))
+    match character {
+        '\t' | '\n' | '\r' => false,
+        '\u{2800}' => true,
+        _ if character.is_control() => true,
+        _ => {
+            !character.is_ascii()
+                && (WHITE_SPACE(character) || DEFAULT_IGNORABLE_CODE_POINT(character))
+        }
+    }
+}
+
+/// Whether `character` ends the first word of a comment: white space, a
+/// control character or the blank Braille pattern.
+pub(super) fn ends_word(character: char) -> bool {
+    character.is_whitespace() || character.is_control() || character == '\u{2800}'
 }
 
 /// `text` past the white space and invisible characters it opens with.
@@ -117,7 +133,7 @@ fn name_length(text: &str) -> Option<usize> {
 fn loses_operation(comment: &str) -> bool {
     !comment.starts_with(|c: char| c.is_ascii())
         && comment
-            .split_once(char::is_whitespace)
+            .split_once(ends_word)
             .is_some_and(|(_, rest)| opens_operation(trim_unseen(rest)))
 }
 

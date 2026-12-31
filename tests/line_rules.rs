@@ -23,8 +23,10 @@
 //! "Words after it" means the next nonblank character after the name is a
 //! visible letter or digit of any script, `_` or an emoji.
 //!
-//! An invisible character is one outside ASCII that Unicode calls white space or
-//! default ignorable, such as a no-break space. One that joins letters or emoji
+//! An invisible character is a control character other than tab, line feed and
+//! carriage return, such as a form feed; the blank Braille pattern U+2800; or
+//! one outside ASCII that Unicode calls white space or default ignorable, such
+//! as a no-break space. One that joins letters or emoji
 //! belongs to a name when it follows a visible character outside ASCII, or
 //! ends a keycap. It is an error in front of a statement, and in front of text
 //! after a label that has no operation. Behind a statement the comment is read
@@ -40,7 +42,7 @@
 //! location to `#100`.
 
 use Outcome::{Fails, Is, Warns};
-use checksmix::{MMixAssembler, MmoDecoder};
+use checksmix::{MMixAssembler, MmoDecoder, Preprocessor};
 use std::collections::BTreeMap;
 
 const PRELUDE: &str = "Base IS 100\na IS 12\nb IS 5\n LOC #100\n";
@@ -482,6 +484,9 @@ fn such_a_comment_warns_when_an_operation_follows_its_first_word() {
         ("→x\u{a0}\u{200d} SET $1,5", Warns(&[], lost!(1, "→x"))),
         ("→x INCLUDE\u{200d} lib.mms", Warns(&[], lost!(1, "→x"))),
         ("→x INCLUDE; lib.mms", Warns(&[], lost!(1, "→x"))),
+        ("→x\u{2800}SET $1,5", Warns(&[], lost!(1, "→x"))),
+        ("→x\u{1}SET $1,5", Warns(&[], lost!(1, "→x"))),
+        ("→x\u{2800} SET $1,5", Warns(&[], lost!(1, "→x"))),
     ]);
 }
 
@@ -519,6 +524,23 @@ fn an_invisible_character_in_front_of_a_statement_is_an_error() {
             "\u{feff}SET $1,5",
             Fails("invisible character U+FEFF before"),
         ),
+        ("\u{c}", Is(&[])),
+        ("\u{c}% note", Is(&[])),
+        ("\u{c}SET $1,5", Fails("invisible character U+000C before")),
+        (
+            "Main \u{c}SET $1,5",
+            Fails("<row>:5:6: syntax error: invisible character U+000C before the statement"),
+        ),
+        (
+            "Main \u{b}SET $1,5",
+            Fails("invisible character U+000B before"),
+        ),
+        (
+            "Main \u{2800}SET $1,5",
+            Fails("invisible character U+2800 before"),
+        ),
+        ("x\u{2800} SWYM", Fails("invisible character U+2800 before")),
+        ("\u{2800}x SWYM", Fails("invisible character U+2800 before")),
     ]);
 }
 
@@ -555,6 +577,23 @@ fn an_invisible_character_that_hides_code_behind_a_statement_is_an_error() {
         ("Loop~SET $1,5", Fails(before!(5))),
         ("SAVE ~% note", Fails("unknown operation: SAVE")),
     ]);
+    check(&[
+        (
+            "TRAP \u{c}0,7,1",
+            Fails("<row>:5:6: syntax error: invisible character U+000C hides the code after it"),
+        ),
+        (
+            "SET $1,5 \u{c}; SET $2,6",
+            Fails("<row>:5:10: syntax error: invisible character U+000C hides the code after it"),
+        ),
+        ("TRAP \u{b}0,7,1", Fails("invisible character U+000B hides")),
+        (
+            "TRAP \u{2800}0,7,1",
+            Fails("invisible character U+2800 hides"),
+        ),
+        ("SET $1,2 +\r3", Warns(set1!(2), IN_COMMENT)),
+        ("SET $1,2 +\t\u{c}3", Fails("U+000C hides")),
+    ]);
 }
 
 #[test]
@@ -572,6 +611,14 @@ fn an_invisible_character_that_hides_no_code_opens_a_comment() {
         ("TRAP ~% note", Is(&[0, 0, 0, 0])),
         ("TRAP ~// note", Is(&[0, 0, 0, 0])),
         ("HALT ~5", Is(&[0, 0, 0, 0])),
+    ]);
+    check(&[
+        ("SET $1,5 \u{c}% note", Is(set1!(5))),
+        ("SET $1,5 % x \u{c}; y", Is(set1!(5))),
+        ("SET $1,5 \u{2800}note", Is(set1!(5))),
+        (" BYTE \"\u{b}\u{c}\u{1}\u{7f}\"", Is(b"\x0b\x0c\x01\x7f")),
+        (" WYDE \"\u{2800}\",'\u{c}'", Is(&[0x28, 0x00, 0x00, 0x0c])),
+        (" SET $1,'\u{c}'", Is(set1!(12))),
     ]);
 }
 
@@ -598,4 +645,75 @@ fn an_invisible_character_that_touches_a_statement_keeps_its_message() {
             Fails("must be separated from the statement by a blank"),
         ),
     ]);
+}
+
+fn parse_with_warnings(mut assembler: MMixAssembler) -> (Result<(), String>, Vec<String>) {
+    let parsed = assembler.parse();
+    (parsed, assembler.warnings().to_vec())
+}
+
+/// Asserts that `source`, printed as the preprocessor reads it, parses to
+/// `direct`.
+fn assert_printed_source_agrees(source: String, direct: &(Result<(), String>, Vec<String>)) {
+    let mut preprocessor = Preprocessor::new();
+    preprocessor.add_source(source.clone(), "<row>");
+    let mut printed = Vec::new();
+    preprocessor.write_to(&mut printed).expect("write to a Vec");
+    let printed = String::from_utf8(printed).expect("source is UTF-8");
+    assert_eq!(
+        &parse_with_warnings(MMixAssembler::new(&printed, "<row>")),
+        direct,
+        "{source:?}"
+    );
+}
+
+#[test]
+fn every_control_character_and_the_blank_braille_pattern_are_invisible() {
+    let invisible = (0..=0x9f_u8)
+        .map(char::from)
+        .filter(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
+        .chain(['\u{2800}']);
+    for character in invisible {
+        let code = u32::from(character);
+        let before = format!("invisible character U+{code:04X} before the statement");
+        let hides = format!("invisible character U+{code:04X} hides the code after it");
+        let [.., high, low] = code.to_be_bytes();
+        for (line, bytes) in [
+            (
+                format!(" BYTE \"{character}\""),
+                character.to_string().into_bytes(),
+            ),
+            (format!(" SET $1,'{character}'"), vec![0xe3, 1, high, low]),
+            (format!("SET $1,5 {character}note"), vec![0xe3, 1, 0, 5]),
+            (format!("SET $1,5 % x {character}; y"), vec![0xe3, 1, 0, 5]),
+        ] {
+            assert_eq!(
+                assemble(&line),
+                Ok((whole_tetras(&bytes), Vec::new())),
+                "{line:?}"
+            );
+        }
+        for (line, expected) in [
+            (format!("Main {character}SET $1,5"), Some(&before)),
+            (format!("x{character}y SWYM"), Some(&before)),
+            (format!("TRAP {character}0,7,1"), Some(&hides)),
+            (format!("SET $1,5 {character}; SET $2,6"), Some(&hides)),
+            (format!("{character}"), None),
+            (format!("{character}% note"), None),
+            (format!("SET $1,5 {character}note"), None),
+            (format!("SET $1,5 {character}% note"), None),
+            (format!("SET $1,5 % x {character}; y"), None),
+        ] {
+            let source = format!("% top\n{line}\n");
+            let direct = parse_with_warnings(MMixAssembler::new(&source, "<row>"));
+            match expected {
+                Some(message) => assert!(
+                    matches!(&direct.0, Err(error) if error.contains(message.as_str())),
+                    "{line:?}: {direct:?}"
+                ),
+                None => assert_eq!(direct, (Ok(()), Vec::new()), "{line:?}"),
+            }
+            assert_printed_source_agrees(source, &direct);
+        }
+    }
 }

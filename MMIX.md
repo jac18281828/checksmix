@@ -130,11 +130,14 @@ different names. Mnemonics, numbers and local labels stay ASCII.
 A line that opens with a visible character that starts no name and is no ASCII
 digit or `:` is a comment. It warns when that character is outside ASCII and an
 operation or `INCLUDE` follows the first word, as in `→x SET $1,5`; a `%` in
-front silences it. An invisible character outside ASCII, such as a no-break
-space, is an error in front of a statement, after a `;` or a lone label too.
-Behind a statement it is an error when it hides code: `TRAP`, a blank, a
-no-break space and `0,Fputs,StdOut` fails, and so does `SET $1,5`, a blank, a
-no-break space and `; SET $2,6`.
+front silences it. An invisible character is a control character other than
+tab, line feed and carriage return, such as a form feed; the blank Braille
+pattern U+2800; or a character outside ASCII that Unicode calls white space or
+default ignorable, such as a no-break space. It is an error in front of a
+statement, after a `;` or a lone label too. Behind a statement it is an error
+when it hides code: `TRAP`, a blank, a no-break space and `0,Fputs,StdOut`
+fails, and so does `SET $1,5`, a blank, a form feed and `; SET $2,6`. A line
+that holds only a form feed is empty.
 
 **Case.** Mnemonics and directives are upper case. `add` is an ordinary symbol.
 

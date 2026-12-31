@@ -686,7 +686,7 @@ impl MMixAssembler {
         let Opening::LostOperation { at } = names::opening(comment) else {
             return;
         };
-        let Some(word) = comment[at..].split_whitespace().next() else {
+        let Some(word) = comment[at..].split(names::ends_word).next() else {
             return;
         };
         let (line, col) = self.position(remark);

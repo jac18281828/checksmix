@@ -263,7 +263,9 @@ fn printed_source_gives_the_messages_the_source_gives() {
 
 #[test]
 fn an_include_behind_an_invisible_character_includes_nothing() {
-    for before in ['\u{A0}', '\u{3000}', '\u{200B}', '\u{FEFF}'] {
+    for before in [
+        '\u{1}', '\u{C}', '\u{80}', '\u{A0}', '\u{2800}', '\u{3000}', '\u{200B}', '\u{FEFF}',
+    ] {
         let mut preprocessor = Preprocessor::new();
         preprocessor
             .add_source_with_includes(
