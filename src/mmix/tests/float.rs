@@ -2843,3 +2843,201 @@ fn test_fdiv_overflow_raises_o_and_zero_divisor_raises_z_alone() {
     c.check("Z2", "rA", ra, 0x30002);
     c.finish();
 }
+
+/// `FCMPE`/`FEQLE $1,$2,$3` with `rE` = `epsilon`.
+fn run_epsilon(opcode: u8, y_bits: u64, z_bits: u64, epsilon: u64) -> (u64, u64) {
+    let mut mmix = MMix::new();
+    mmix.set_special(SpecialReg::RE, epsilon);
+    mmix.set_register(2, y_bits);
+    mmix.set_register(3, z_bits);
+    let tetra = ((opcode as u32) << 24) | (1u32 << 16) | (2u32 << 8) | 3;
+    mmix.write_tetra(0, tetra);
+    assert!(mmix.execute_instruction());
+    (mmix.get_register(1), mmix.get_special(SpecialReg::RA))
+}
+
+/// `($Y, $Z, rE, FCMPE, FEQLE)`, computed with exact rational arithmetic.
+const EPSILON_BOUNDARY_ROWS: [(u64, u64, u64, i64, u64); 21] = [
+    (
+        0x3FF0000000000000,
+        0xBCA0000000000000,
+        0x3FE0000000000000,
+        1,
+        0,
+    ),
+    (
+        0x4340000000000000,
+        0xBFF0000000000000,
+        0x3FE0000000000000,
+        1,
+        0,
+    ),
+    (
+        0x4008000000000000,
+        0xBCB0000000000000,
+        0x3FE8000000000000,
+        1,
+        0,
+    ),
+    (
+        0x7FEE000000000000,
+        0xFFEE000000000000,
+        0x4000000000000000,
+        0,
+        1,
+    ),
+    (
+        0x7FEFFFFFFFFFFFFF,
+        0xFFEFFFFFFFFFFFFF,
+        0x3FFFFFFFFFFFFFFF,
+        0,
+        1,
+    ),
+    (
+        0x7FEFFFFFFFFFFFFF,
+        0xFFEFFFFFFFFFFFFF,
+        0x3FFFFFFFFFFFFFFE,
+        1,
+        0,
+    ),
+    (
+        0x4340000000000000,
+        0x3FE0000000000000,
+        0x3FE0000000000000,
+        0,
+        0,
+    ),
+    (
+        0x3FF0000000000000,
+        0x4000000000000000,
+        0x3FE0000000000000,
+        0,
+        1,
+    ),
+    (
+        0x3FF0000000000000,
+        0x4000000000000000,
+        0x3FD0000000000000,
+        0,
+        0,
+    ),
+    (
+        0x3FF0000000000000,
+        0x4000000000000000,
+        0x3FCFFFFFFFFFFFFF,
+        -1,
+        0,
+    ),
+    (
+        0x0000000000000001,
+        0x0000000000000002,
+        0x3CA0000000000000,
+        0,
+        1,
+    ),
+    (
+        0x0000000000000001,
+        0x0000000000000002,
+        0x3C9FFFFFFFFFFFFF,
+        -1,
+        0,
+    ),
+    (
+        0x0000000000000001,
+        0x8000000000000001,
+        0x3CB0000000000000,
+        0,
+        1,
+    ),
+    (
+        0x0000000000000001,
+        0x8000000000000001,
+        0x3CA0000000000000,
+        1,
+        0,
+    ),
+    (
+        0x3FF0000000000000,
+        0x3FF0000000000001,
+        0x3CA0000000000000,
+        0,
+        1,
+    ),
+    (
+        0x3FF0000000000000,
+        0x3FF0000000000001,
+        0x0000000000000001,
+        -1,
+        0,
+    ),
+    (
+        0x8000000000000001,
+        0x3FF0000000000000,
+        0x3FE0000000000000,
+        -1,
+        0,
+    ),
+    (
+        0x0000000000000001,
+        0x3FF0000000000000,
+        0x3FE0000000000000,
+        0,
+        0,
+    ),
+    (
+        0x3FF0000000000000,
+        0xB870000000000000,
+        0x3FE0000000000000,
+        1,
+        0,
+    ),
+    (
+        0x7FC0000000000001,
+        0x7FE0000000008000,
+        0x3FD800000000FFFF,
+        -1,
+        0,
+    ),
+    (
+        0x0000000000000000,
+        0xBFF0000000000000,
+        0x3FE0000000000000,
+        0,
+        0,
+    ),
+];
+
+#[test]
+fn test_fcmpe_and_feqle_do_not_round_at_the_neighborhood_boundary() {
+    const SIGN: u64 = 1 << 63;
+    let mut c = RowChecks::default();
+    for (index, (y, z, epsilon, fcmpe, feqle)) in EPSILON_BOUNDARY_ROWS.into_iter().enumerate() {
+        for (variant, y, z, fcmpe) in [
+            ("as given", y, z, fcmpe),
+            ("exchanged", z, y, -fcmpe),
+            ("negated", y ^ SIGN, z ^ SIGN, -fcmpe),
+            ("negated and exchanged", z ^ SIGN, y ^ SIGN, fcmpe),
+        ] {
+            let row = format!("{index} {variant}");
+            for (name, opcode, expected) in [("FCMPE", 0x11, fcmpe as u64), ("FEQLE", 0x13, feqle)]
+            {
+                let (result, ra) = run_epsilon(opcode, y, z, epsilon);
+                c.check(&row, name, result, expected);
+                c.check(&row, "rA", ra, 0);
+            }
+        }
+    }
+    c.finish();
+}
+
+#[test]
+fn test_infinity_against_a_finite_number_is_inside_only_an_infinite_radius() {
+    let mut c = RowChecks::default();
+    let one = 1.0_f64.to_bits();
+    for (row, epsilon, feqle) in [("MAX", f64::MAX, 0), ("infinite", f64::INFINITY, 1)] {
+        let (result, ra) = run_epsilon(0x13, f64::INFINITY.to_bits(), one, epsilon.to_bits());
+        c.check(row, "FEQLE", result, feqle);
+        c.check(row, "rA", ra, 0);
+    }
+    c.finish();
+}

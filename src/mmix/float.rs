@@ -84,23 +84,22 @@ impl MMix {
             }
         } else if v == 0.0 {
             u == 0.0
+        } else if epsilon.is_infinite() {
+            true
+        } else if u.is_infinite() {
+            false
         } else {
-            let e = (v.to_bits() >> 52) & 0x7FF;
-            let scale = if e == 0 { -1021 } else { e as i32 - 1022 };
-            // `2f64.powi(scale)` overflows to `inf` at the top binade
-            // (scale == 1024), turning a finite radius into "everything" or,
-            // with epsilon == 0.0, into NaN. Scale the difference down by
-            // `2^-scale` instead of scaling epsilon up by `2^scale` — but a
-            // single `2f64.powi(-scale)` has its own top-binade failure:
-            // at `-scale == -1024`, `f64::powi`'s squaring chain overflows
-            // an intermediate power to `inf`, and the final reciprocal turns
-            // that `inf` into `0.0` — a total loss, not a rounding error.
-            // Splitting `-scale` into two halves keeps each `powi` call's
-            // result within the normal exponent range, so multiplying
-            // `diff` by each half in turn never hits that collapse.
-            let half = -scale / 2;
-            let rest = -scale - half;
-            (u - v).abs() * 2f64.powi(half) * 2f64.powi(rest) <= epsilon
+            let (distance, distance_exponent) = Self::dyadic_distance(u, v);
+            let (_, epsilon_mantissa, epsilon_exponent) = Self::dyadic(epsilon);
+            let radius_scale = Self::dyadic(v).2 + f64::MANTISSA_DIGITS as i32;
+            Self::dyadic_sub_sign(
+                false,
+                distance,
+                distance_exponent,
+                false,
+                epsilon_mantissa as u128,
+                epsilon_exponent + radius_scale,
+            ) <= 0
         }
     }
 
@@ -988,6 +987,41 @@ impl MMix {
             mantissa << (exponent + 1074)
         };
         f64::from_bits(if negative { bits | (1u64 << 63) } else { bits })
+    }
+
+    /// `|a − b|` for finite `a` and `b` as `(mantissa, exponent)`, rounded
+    /// to odd: it orders against any magnitude of at most 53 significant
+    /// bits as the exact distance does.
+    #[inline]
+    fn dyadic_distance(a: f64, b: f64) -> (u128, i32) {
+        const GUARD_BITS: u32 = 64;
+        let (neg_a, ma, ea) = Self::dyadic(a);
+        let (neg_b, mb, eb) = Self::dyadic(b);
+        let (high, high_exponent, low, low_exponent) = if ea >= eb {
+            (ma, ea, mb, eb)
+        } else {
+            (mb, eb, ma, ea)
+        };
+        let gap = (high_exponent - low_exponent) as u32;
+        let up = gap.min(GUARD_BITS);
+        let high = (high as u128) << up;
+        let low = Self::shr_to_odd(low, gap - up) as u128;
+        let mantissa = if neg_a == neg_b {
+            high.abs_diff(low)
+        } else {
+            high + low
+        };
+        (mantissa, high_exponent - up as i32)
+    }
+
+    /// Right-shift `m` by `shift`, setting the low bit if any set bit is
+    /// shifted out.
+    #[inline]
+    fn shr_to_odd(m: u64, shift: u32) -> u64 {
+        match m.checked_shr(shift) {
+            Some(kept) => kept | u64::from(kept << shift != m),
+            None => u64::from(m != 0),
+        }
     }
 
     /// Left-shift `m` by `shift`, saturating to `u128::MAX` if a set bit
