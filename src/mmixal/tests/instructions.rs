@@ -218,11 +218,6 @@ fn test_indented_label_with_is_directive_is_unknown_operation() {
 }
 
 #[test]
-fn test_tab_then_carriage_return_still_opens_indented() {
-    assert!(assemble_err("SET $1,0\n\t\rFoo SET $1,0").contains("unknown operation: Foo SET $1,0"));
-}
-
-#[test]
 fn test_indented_lone_word_is_unknown_operation() {
     assert_eq!(
         assemble_err("SET $1,0\n\tFoo\nSET $2,0"),

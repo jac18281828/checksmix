@@ -1017,3 +1017,99 @@ fn source_loc_covers_the_first_item_at_an_address_with_the_latest_location() {
     assert_eq!(asm.source_loc(7).map(|loc| loc.line), Some(4));
     assert_eq!(asm.source_loc(8), None);
 }
+
+// --- carriage returns ---
+
+const STRAY_RETURN: &str =
+    "syntax error: a carriage return within the line; use LF or CRLF line endings";
+
+#[test]
+fn a_carriage_return_within_a_line_is_an_error_at_its_column() {
+    for (text, site) in [
+        (" SET $1,5\r SET $2,6\n", "a.mms:1:10"),
+        ("\r SET $1,5\n", "a.mms:1:1"),
+        (" SWYM\n\r SET $1,5\n", "a.mms:2:1"),
+        ("% note\r SET $1,5\n", "a.mms:1:7"),
+        (" SET $1,5 % note\r SET $2,6\n", "a.mms:1:17"),
+        (" BYTE \"é\rb\"\n", "a.mms:1:9"),
+        (" BYTE '\r'\n", "a.mms:1:8"),
+        (" SWYM\n \r \n", "a.mms:2:2"),
+        ("# 13:5 \"foo.mms\"\n%\r SET $1,5\n", "foo.mms:13:6"),
+        ("# 13 \"foo\r.mms\"\n", "a.mms:1:10"),
+        (" SET $1,oops\n% a\rb\n% c\rd\n", "a.mms:2:4"),
+    ] {
+        assert_eq!(
+            assemble_err_as(text, "a.mms"),
+            format!("{site}: {STRAY_RETURN}"),
+            "{text:?}"
+        );
+    }
+}
+
+fn assemble_err_as(text: &str, name: &str) -> String {
+    MMixAssembler::new(text, name)
+        .parse()
+        .expect_err(&format!("{text:?} must be rejected"))
+}
+
+#[test]
+fn a_carriage_return_within_a_line_of_an_included_file_is_an_error() {
+    for (included, site) in [
+        (" SWYM\n% note\r SET $1,5\n", "lib.mms:2:7"),
+        ("Main SET $1,1\r SET $2,2\r", "lib.mms:1:14"),
+    ] {
+        let source = expanded(
+            "root.mms",
+            " INCLUDE lib.mms\n",
+            vec![("lib.mms", included)],
+        );
+
+        assert_eq!(error_of(source), format!("{site}: {STRAY_RETURN}"));
+    }
+}
+
+#[test]
+fn a_carriage_return_within_a_line_prints_nothing() {
+    let mut source = Preprocessor::new();
+    source.add_source("% note\r SET $1,5\n SWYM\n", "a.mms");
+    let mut printed = Vec::new();
+
+    let error = source.write_to(&mut printed).unwrap_err();
+
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    assert_eq!(error.to_string(), format!("a.mms:1:7: {STRAY_RETURN}"));
+    assert!(printed.is_empty());
+}
+
+#[test]
+fn a_failed_include_keeps_no_carriage_return_error() {
+    let mut source = Preprocessor::new();
+    source
+        .add_source_with_includes(
+            "%\r x\nINCLUDE gone.mms\n",
+            "root.mms",
+            Path::new(""),
+            &fixture_reader(vec![]),
+        )
+        .unwrap_err();
+    source.add_source(" SWYM\n", "a.mms");
+
+    assembled(source);
+}
+
+#[test]
+fn carriage_returns_that_end_a_line_assemble_as_line_feeds_do() {
+    let object = |text: &str| {
+        let mut asm = MMixAssembler::new(text, "a.mms");
+        asm.parse().unwrap_or_else(|e| panic!("{text:?}: {e}"));
+        asm.generate_object_code()
+    };
+    let expected = object("% note\n\nMain SET $1,5\n SET $2,6\n");
+    for text in [
+        "% note\r\n\r\nMain SET $1,5\r\n SET $2,6\r\n",
+        "% note\r\r\n\r\r\nMain SET $1,5\r\r\n SET $2,6\r\r\n",
+        "% note\n\nMain SET $1,5\n SET $2,6\r",
+    ] {
+        assert_eq!(object(text), expected, "{text:?}");
+    }
+}

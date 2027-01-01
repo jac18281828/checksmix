@@ -34,7 +34,7 @@ pub fn read_source(path: &Path) -> io::Result<String> {
     Ok(text)
 }
 
-fn stray_carriage_return(bytes: &[u8]) -> Option<usize> {
+pub(crate) fn stray_carriage_return(bytes: &[u8]) -> Option<usize> {
     bytes
         .windows(2)
         .position(|pair| pair[0] == b'\r' && !matches!(pair[1], b'\n' | b'\r'))

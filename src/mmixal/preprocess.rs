@@ -2,6 +2,7 @@
 //! expansion, line directives and dropped lines.
 
 use super::names::{self, Opening};
+use crate::source_file::stray_carriage_return;
 use std::io::{self, Write};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
@@ -47,6 +48,7 @@ pub struct Preprocessor {
     files: Vec<SourceFile>,
     runs: Vec<Run>,
     sources: Vec<Source>,
+    stray_return: Option<String>,
 }
 
 /// A file the preprocessor read, under its own name.
@@ -255,10 +257,16 @@ impl Preprocessor {
     ///
     /// # Errors
     ///
-    /// A write to `out` that fails, or a directive that would not read as
-    /// one, of kind [`std::io::ErrorKind::InvalidInput`]: a name that is empty
-    /// or holds `"` or a newline, or a line or column above nine digits.
+    /// A write to `out` that fails, or, of kind
+    /// [`std::io::ErrorKind::InvalidInput`]:
+    ///
+    /// * a carriage return within a line, before anything is written;
+    /// * a directive that would not read as one: a name that is empty or holds
+    ///   `"` or a newline, or a line or column above nine digits.
     pub fn write_to<W: Write>(&self, out: W) -> io::Result<()> {
+        if let Some(error) = self.stray_return() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, error));
+        }
         let mut out = io::BufWriter::new(out);
         for source in &self.sources {
             let mut expected: Option<(&Run, usize)> = None;
@@ -295,6 +303,12 @@ impl Preprocessor {
             .first()
             .map(|source| Arc::clone(&source.name))
             .unwrap_or_default()
+    }
+
+    /// The error for the first carriage return within a line, in assembly
+    /// order.
+    pub(super) fn stray_return(&self) -> Option<&str> {
+        self.stray_return.as_deref()
     }
 
     pub(super) fn pieces(&self, size: usize) -> Pieces<'_> {
@@ -345,6 +359,7 @@ impl Preprocessor {
     ) -> Result<bool, String> {
         let files = self.files.len();
         let runs = self.runs.len();
+        let had_stray_return = self.stray_return.is_some();
         match self.scan(text, filename, includes) {
             Ok(has_text) => {
                 self.sources.push(Source {
@@ -357,6 +372,9 @@ impl Preprocessor {
             Err(err) => {
                 self.files.truncate(files);
                 self.runs.truncate(runs);
+                if !had_stray_return {
+                    self.stray_return = None;
+                }
                 Err(err)
             }
         }
@@ -403,6 +421,7 @@ impl Preprocessor {
             let here = next.clone();
             next.line += 1;
             next.column = 1;
+            self.note_stray_return(content, &here);
 
             if let Some((base_dir, expansion)) = includes.as_mut()
                 && let Some(operand) = include_operand(content)
@@ -427,6 +446,20 @@ impl Preprocessor {
         }
         self.files[file].text = text;
         Ok(has_text)
+    }
+
+    fn note_stray_return(&mut self, content: &str, at: &Position) {
+        if self.stray_return.is_some() {
+            return;
+        }
+        if let Some(offset) = stray_carriage_return(content.as_bytes()) {
+            let (line, column) = at.below(0, content[..offset].chars().count() + 1);
+            self.stray_return = Some(format!(
+                "{}:{line}:{column}: syntax error: a carriage return within the line; \
+                 use LF or CRLF line endings",
+                at.file
+            ));
+        }
     }
 
     fn include(

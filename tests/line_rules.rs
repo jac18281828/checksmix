@@ -591,7 +591,7 @@ fn an_invisible_character_that_hides_code_behind_a_statement_is_an_error() {
             "TRAP \u{2800}0,7,1",
             Fails("invisible character U+2800 hides"),
         ),
-        ("SET $1,2 +\r3", Warns(set1!(2), IN_COMMENT)),
+        ("SET $1,2 +\r3", Fails("a carriage return within the line")),
         ("SET $1,2 +\t\u{c}3", Fails("U+000C hides")),
     ]);
 }

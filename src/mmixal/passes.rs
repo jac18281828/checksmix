@@ -68,9 +68,14 @@ impl MMixAssembler {
     ///
     /// # Errors
     ///
-    /// The first error, as `file:line:col: message`.
+    /// The first error, as `file:line:col: message`. A carriage return within
+    /// a line, in a statement, a comment or a string, is reported before any
+    /// other.
     pub fn parse(&mut self) -> Result<(), String> {
         self.reset_parse_state();
+        if let Some(error) = self.source.stray_return() {
+            return Err(error.to_string());
+        }
 
         debug!("Starting MMIXAL parsing (two-pass)");
         match self.parse_two_pass() {

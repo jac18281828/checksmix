@@ -74,6 +74,9 @@ XOR.
 
 ## Line structure
 
+A line ends in LF or CRLF. A carriage return within a line is an error, even in
+a comment or a string.
+
 A line reads `LABEL STATEMENT IGNORE`:
 
 ```
