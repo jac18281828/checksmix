@@ -8,8 +8,11 @@
 ;; following the MMIXAL dialect checksmix assembles rather than canonical
 ;; MMIXAL. Where the two differ this mode follows checksmix:
 ;;
-;;   - `%' starts a comment that runs to the end of the line; `;'
-;;     separates statements.
+;;   - `%' starts a comment that runs to the end of the line, except as
+;;     the remainder operator in `5%3', which the mode colours as a
+;;     comment too.  `;' separates statements.  checksmix also ignores
+;;     what follows a statement and a blank; the mode colours that text
+;;     as a comment only when a `%' opens it.
 ;;   - A string literal's content is exactly what it says: BYTE takes
 ;;     its UTF-8 bytes, and WYDE, TETRA and OCTA take one unit per
 ;;     character.  A character literal is one quote, one character, one
@@ -42,6 +45,7 @@
 ;; point; C-c C-d describes any instruction in a help buffer.
 ;;
 ;; C-c C-c runs the buffer's file through `checksmix run' under `compile'.
+;; checksmix counts columns in characters, so `next-error' does too.
 ;;
 ;; To install, put this file in a directory on `load-path' and require it:
 ;;
@@ -284,13 +288,16 @@ Each is (NAME . MEANING).")
   "An emoji, as an `rx' form.")
 
 (defconst mmix--name-start
-  `(or alpha "_" ,mmix--emoji)
+  `(or alpha "_" ,mmix--emoji (any #x1885 #x1886 #x2118 #x212E))
   "What a name starts with, as an `rx' form.")
 
 (defconst mmix--name-continue
   `(or (seq #x200D (any ,@mmix--pictographic))
        alnum "_" ,mmix--emoji
-       (any #x200C #x200D #x20E3 (#xE0020 . #xE007F)))
+       (any #xB7 #x387 (#x1369 . #x1371) #x19DA #x1885 #x1886 #x200C #x200D
+            (#x203F . #x2040) #x2054 #x20E3 #x2118 #x212E #x30FB
+            (#xFE33 . #xFE34) (#xFE4D . #xFE4F) #xFF3F #xFF65
+            (#xE0020 . #xE007F)))
   "What a name goes on with, as an `rx' form.")
 
 ;;;; Statements
@@ -316,14 +323,21 @@ Each is (NAME . MEANING).")
 before one is a syntax error.")
 
 (defconst mmix--word-regexp
-  (rx-to-string `(seq (? ":") (+ ,mmix--name-continue) (? ":")) t)
+  (rx-to-string `(seq (? ":") (+ ,mmix--name-continue)
+                      (* ":" (+ ,mmix--name-continue)) (? ":"))
+                t)
   "A word that may stand in a statement's label or operation field.")
 
 (defconst mmix--label-regexp
-  (rx-to-string `(seq bos (? ":") ,mmix--name-start (* ,mmix--name-continue)
-                      (? ":") eos)
+  (rx-to-string `(seq bos
+                      (or (seq digit "H")
+                          (seq (? ":") ,mmix--name-start
+                               (* ,mmix--name-continue)
+                               (* ":" (+ ,mmix--name-continue)) (? ":")))
+                      eos)
                 t)
-  "A label: an optionally global symbol with an optional trailing colon.")
+  "A label: a local one such as `2H', or an optionally global symbol with
+an optional trailing colon.")
 
 (cl-defstruct (mmix-statement (:constructor mmix--make-statement)
                               (:copier nil))
@@ -400,12 +414,14 @@ label followed by one, and the conditions below follow that order."
       t
     (cond
      ;; `2ADDU': not label-shaped.
-     ((not (string-match-p mmix--label-regexp first)) t)
+     ((not (let ((case-fold-search nil))
+             (string-match-p mmix--label-regexp first)))
+      t)
      ((member first mmix--rest-of-line-directives) (or second rest))
-     ;; `ADD $1,$2,$3' or a lone `HALT'; a lone `Done' is a label.
-     ((null second) (or rest (member first mmix--standalone-instructions)))
-     ;; `Main SETL $0,1'.
+     ;; `Main SETL $0,1', a lone `Done', `Loop // top'.
      ((not (mmix--keyword-kind first)) nil)
+     ;; `ADD $1,$2,$3' or a lone `HALT'.
+     ((null second) (or rest (member first mmix--standalone-instructions)))
      ;; `PUT rA,$1', `JMP Loop'.
      ((not (mmix--keyword-kind second)) t)
      ;; `JMP ADD' jumps to a label named ADD; `Add ADD $1,$2,$3' and
@@ -457,10 +473,27 @@ other label an address.  A label with a trailing colon before one of
   (rx (group "'") (not (any "\n")) (group "'"))
   "A character literal, with its two quotes as groups 1 and 2.")
 
+(defconst mmix--double-quote-regexp
+  (rx (or (seq "'" nonl "'")
+          (seq "\"" (* (not (any "\"\n"))) "\"")
+          (group "\"")))
+  "A literal, or as group 1 a double quote with no partner on its line.")
+
+(defun mmix--propertize-lone-quotes (start end)
+  "Mark as punctuation each lone double quote between START and END.
+A string ends on the line it starts on."
+  (goto-char start)
+  (beginning-of-line)
+  (while (re-search-forward mmix--double-quote-regexp end t)
+    (when (match-beginning 1)
+      (put-text-property (match-beginning 1) (match-end 1)
+                         'syntax-table (string-to-syntax ".")))))
+
 (defun mmix--syntax-propertize (start end)
   "Mark character literals between START and END as strings.
 A quote inside one is otherwise punctuation, so `'%'' would open a
 comment."
+  (mmix--propertize-lone-quotes start end)
   (goto-char start)
   (while (re-search-forward mmix--char-literal-regexp end t)
     (unless (nth 8 (save-excursion (syntax-ppss (match-beginning 0))))
@@ -573,7 +606,8 @@ Set the match data `mmix--statement-match-data' describes."
 
 (defconst mmix--symbol-regexp
   (rx-to-string `(seq (? ":") symbol-start ,mmix--name-start
-                      (* ,mmix--name-continue) symbol-end)
+                      (* ,mmix--name-continue)
+                      (* ":" (+ ,mmix--name-continue)) symbol-end)
                 t)
   "A symbol as an operand spells it, with an optional global colon.")
 
@@ -648,10 +682,10 @@ it was in the indentation."
 
 (defun mmix--indent-line-without-statement ()
   "Indent a blank or comment line to `mmix-operation-column'.
-A comment that starts in column 0 stays there."
+A comment or line directive that starts in column 0 stays there."
   (unless (save-excursion
             (back-to-indentation)
-            (and (zerop (current-column)) (looking-at-p "[%;]")))
+            (and (zerop (current-column)) (looking-at-p "[%;#]")))
     (indent-line-to mmix-operation-column)))
 
 (defun mmix--indent-statement (statement)
@@ -690,10 +724,13 @@ so the result follows `indent-tabs-mode'."
 
 (defun mmix--indent-field (position column)
   "Replace the blanks before POSITION so the text there starts at COLUMN.
-Leave one space when the text before POSITION already reaches COLUMN."
+Leave one space when the text before POSITION already reaches COLUMN,
+and leave text with no blank before it alone: a blank could turn the
+rest of the line into a comment."
   (goto-char position)
-  (delete-horizontal-space t)
-  (indent-to column 1))
+  (when (memq (char-before) '(?\s ?\t))
+    (delete-horizontal-space t)
+    (indent-to column 1)))
 
 ;;;; Help
 
@@ -712,7 +749,7 @@ Leave one space when the text before POSITION already reaches COLUMN."
     (("LOCAL") "LOCAL expr"
      "Declare register expr local; checked against the global threshold at the close of assembly")
     (("BSPEC") "BSPEC expr"
-     "Open special mode; only IS, PREFIX, GREG, LOCAL and the four data directives are legal until ESPEC, and their data is discarded rather than assembled")
+     "Open special mode, expr from 0 to 65535 being its type; only IS, PREFIX, GREG, LOCAL and the four data directives are legal until ESPEC, and their data goes into the object file as one special record, leaving memory and the location counter alone")
     (("ESPEC") "ESPEC"
      "Close the special mode BSPEC opened")
     (("BYTE") "BYTE expr,..."
@@ -723,8 +760,8 @@ Leave one space when the text before POSITION already reaches COLUMN."
      "Emit one 32-bit tetra for each value, and one for each character in a string")
     (("OCTA") "OCTA expr,..."
      "Emit one 64-bit octa for each value, and one for each character in a string")
-    (("INCLUDE") "INCLUDE file"
-     "Assemble the named file as if inserted here, resolved relative to the including file; recursive, cycles are an error")
+    (("INCLUDE") "INCLUDE file / INCLUDE \"file\""
+     "Assemble the named file as if inserted here, resolved relative to the including file; quote a name that holds a blank or a %; recursive, cycles are an error")
     (("SET") "SET $X, $Y / SET $X, imm"
      "MMIXAL alias — emits ORI $X, $Y, 0 for a register, SETL $X, imm for a wyde-wide immediate")
     (("SETI") "SETI $X, imm"
@@ -806,9 +843,9 @@ Leave one space when the text before POSITION already reaches COLUMN."
     (("LDSFI" "LDSF") "LDSF $X, $Y, Z"
      "Load short float (immediate)")
     (("LDVTS") "LDVTS $X, $Y, $Z / LDVTS $X, $Y"
-     "Load virtual translation status; the two-operand form's $Y is a register (offset 0) or a base-relative address")
+     "Load virtual translation status, always 0 in checksmix; the two-operand form's $Y is a register (offset 0) or a base-relative address")
     (("LDVTSI" "LDVTS") "LDVTS $X, $Y, Z"
-     "Load virtual translation status (immediate)")
+     "Load virtual translation status (immediate); always 0 in checksmix")
     (("CSWAP") "CSWAP $X, $Y, $Z / CSWAP $X, $Y"
      "Compare and swap: if M8[$Y+$Z] = rP, store $X there and set $X ← 1; otherwise rP ← M8[$Y+$Z] and $X ← 0; the two-operand form's $Y is a register (offset 0) or a base-relative address")
     (("CSWAPI" "CSWAP") "CSWAP $X, $Y, Z"
@@ -854,9 +891,9 @@ Leave one space when the text before POSITION already reaches COLUMN."
     (("STUNCI" "STUNC") "STUNC $X, $Y, Z"
      "Store octa uncached (immediate)")
     (("STCO") "STCO X, $Y, $Z / STCO X, $Y"
-     "Store constant octabyte, or to the base address $Y alone resolves to; X is a byte or a register holding one")
+     "Store the byte X as an octabyte at $Y + $Z, or at the base address $Y alone resolves to; X is a byte, or a register whose number is used")
     (("STCOI" "STCO") "STCO X, $Y, Z"
-     "Store constant octabyte, immediate address (X is a byte or a register holding one)")
+     "Store the byte X as an octabyte (immediate); X is a byte, or a register whose number is used")
     (("STHT") "STHT $X, $Y, $Z / STHT $X, $Y"
      "Store high tetra; the two-operand form's $Y is a register (offset 0) or a base-relative address")
     (("STHTI" "STHT") "STHT $X, $Y, Z"
@@ -918,15 +955,15 @@ Leave one space when the text before POSITION already reaches COLUMN."
     (("DIVI" "DIV") "DIV $X, $Y, Z"
      "Divide signed immediate")
     (("DIVU") "DIVU $X, $Y, $Z"
-     "Divide unsigned")
+     "Divide unsigned: rD and $Y together are the 128-bit dividend (remainder in rR)")
     (("DIVUI" "DIVU") "DIVU $X, $Y, Z"
      "Divide unsigned immediate")
     (("FCMP") "FCMP $X, $Y, $Z"
      "Floating compare: $X = −1/0/+1; unordered operands give 0 and raise I")
     (("FUN") "FUN $X, $Y, $Z"
-     "Floating unordered: $X = 1 if NaN")
+     "Floating unordered: $X = 1 if either operand is a NaN, else 0")
     (("FEQL") "FEQL $X, $Y, $Z"
-     "Floating equal: $X = 1 if equal")
+     "Floating equal: $X = 1 if equal, else 0")
     (("FCMPE") "FCMPE $X, $Y, $Z"
      "Floating compare with epsilon (rE)")
     (("FUNE") "FUNE $X, $Y, $Z"
@@ -1014,15 +1051,15 @@ Leave one space when the text before POSITION already reaches COLUMN."
     (("BDIF") "BDIF $X, $Y, $Z"
      "Byte difference (saturating, each byte)")
     (("BDIFI" "BDIF") "BDIF $X, $Y, Z"
-     "Byte difference immediate")
+     "Byte difference immediate; Z is the octabyte #00…0Z, so only the low byte subtracts")
     (("WDIF") "WDIF $X, $Y, $Z"
      "Wyde difference (saturating)")
     (("WDIFI" "WDIF") "WDIF $X, $Y, Z"
-     "Wyde difference immediate")
+     "Wyde difference immediate; Z is the octabyte #00…0Z, so only the low wyde subtracts")
     (("TDIF") "TDIF $X, $Y, $Z"
      "Tetra difference (saturating)")
     (("TDIFI" "TDIF") "TDIF $X, $Y, Z"
-     "Tetra difference immediate")
+     "Tetra difference immediate; Z is the octabyte #00…0Z, so only the low tetra subtracts")
     (("ODIF") "ODIF $X, $Y, $Z"
      "Octa difference (saturating)")
     (("ODIFI" "ODIF") "ODIF $X, $Y, Z"
@@ -1062,67 +1099,67 @@ Leave one space when the text before POSITION already reaches COLUMN."
     (("BN") "BN $X, addr"
      "Branch if $X < 0")
     (("BNB") "BNB $X, addr"
-     "Branch if $X < 0 (backward hint)")
+     "Branch if $X < 0 (backward target required)")
     (("BZ") "BZ $X, addr"
      "Branch if $X == 0")
     (("BZB") "BZB $X, addr"
-     "Branch if $X == 0 (backward hint)")
+     "Branch if $X == 0 (backward target required)")
     (("BP") "BP $X, addr"
      "Branch if $X > 0")
     (("BPB") "BPB $X, addr"
-     "Branch if $X > 0 (backward hint)")
+     "Branch if $X > 0 (backward target required)")
     (("BOD") "BOD $X, addr"
      "Branch if $X is odd")
     (("BODB") "BODB $X, addr"
-     "Branch if $X is odd (backward hint)")
+     "Branch if $X is odd (backward target required)")
     (("BNN") "BNN $X, addr"
      "Branch if $X >= 0")
     (("BNNB") "BNNB $X, addr"
-     "Branch if $X >= 0 (backward hint)")
+     "Branch if $X >= 0 (backward target required)")
     (("BNZ") "BNZ $X, addr"
      "Branch if $X != 0")
     (("BNZB") "BNZB $X, addr"
-     "Branch if $X != 0 (backward hint)")
+     "Branch if $X != 0 (backward target required)")
     (("BNP") "BNP $X, addr"
      "Branch if $X <= 0")
     (("BNPB") "BNPB $X, addr"
-     "Branch if $X <= 0 (backward hint)")
+     "Branch if $X <= 0 (backward target required)")
     (("BEV") "BEV $X, addr"
      "Branch if $X is even")
     (("BEVB") "BEVB $X, addr"
-     "Branch if $X is even (backward hint)")
-    (("PBN") "PBN $X, Y, Z"
+     "Branch if $X is even (backward target required)")
+    (("PBN") "PBN $X, addr"
      "Probable branch if negative")
-    (("PBNB") "PBNB $X, Y, Z"
-     "Probable branch if negative (backward)")
-    (("PBZ") "PBZ $X, Y, Z"
+    (("PBNB") "PBNB $X, addr"
+     "Probable branch if negative (backward target required)")
+    (("PBZ") "PBZ $X, addr"
      "Probable branch if zero")
-    (("PBZB") "PBZB $X, Y, Z"
-     "Probable branch if zero (backward)")
-    (("PBP") "PBP $X, Y, Z"
+    (("PBZB") "PBZB $X, addr"
+     "Probable branch if zero (backward target required)")
+    (("PBP") "PBP $X, addr"
      "Probable branch if positive")
-    (("PBPB") "PBPB $X, Y, Z"
-     "Probable branch if positive (backward)")
-    (("PBOD") "PBOD $X, Y, Z"
+    (("PBPB") "PBPB $X, addr"
+     "Probable branch if positive (backward target required)")
+    (("PBOD") "PBOD $X, addr"
      "Probable branch if odd")
-    (("PBODB") "PBODB $X, Y, Z"
-     "Probable branch if odd (backward)")
-    (("PBNN") "PBNN $X, Y, Z"
+    (("PBODB") "PBODB $X, addr"
+     "Probable branch if odd (backward target required)")
+    (("PBNN") "PBNN $X, addr"
      "Probable branch if non-negative")
-    (("PBNNB") "PBNNB $X, Y, Z"
-     "Probable branch if non-negative (backward)")
-    (("PBNZ") "PBNZ $X, Y, Z"
+    (("PBNNB") "PBNNB $X, addr"
+     "Probable branch if non-negative (backward target required)")
+    (("PBNZ") "PBNZ $X, addr"
      "Probable branch if non-zero")
-    (("PBNZB") "PBNZB $X, Y, Z"
-     "Probable branch if non-zero (backward)")
-    (("PBNP") "PBNP $X, Y, Z"
+    (("PBNZB") "PBNZB $X, addr"
+     "Probable branch if non-zero (backward target required)")
+    (("PBNP") "PBNP $X, addr"
      "Probable branch if non-positive")
-    (("PBNPB") "PBNPB $X, Y, Z"
-     "Probable branch if non-positive (backward)")
-    (("PBEV") "PBEV $X, Y, Z"
+    (("PBNPB") "PBNPB $X, addr"
+     "Probable branch if non-positive (backward target required)")
+    (("PBEV") "PBEV $X, addr"
      "Probable branch if even")
-    (("PBEVB") "PBEVB $X, Y, Z"
-     "Probable branch if even (backward)")
+    (("PBEVB") "PBEVB $X, addr"
+     "Probable branch if even (backward target required)")
     (("CSN") "CSN $X, $Y, $Z"
      "Conditional set if $Y < 0")
     (("CSNI") "CSNI $X, $Y, Z"
@@ -1188,13 +1225,13 @@ Leave one space when the text before POSITION already reaches COLUMN."
     (("ZSEVI") "ZSEVI $X, $Y, Z"
      "Zero or set immediate if $Y is even")
     (("PUSHJ") "PUSHJ X, addr"
-     "Push registers and jump; return address in rJ; X is a byte or a register holding one")
+     "Push registers and jump; return address in rJ; X is a byte, or a register whose number is used")
     (("PUSHJB") "PUSHJB X, addr"
-     "Push registers and jump (backward hint); X is a byte or a register holding one")
+     "Push registers and jump (backward target required); X is a byte, or a register whose number is used")
     (("PUSHGO") "PUSHGO X, $Y, $Z / PUSHGO X, $Y"
-     "Push registers and jump to $Y + $Z, or to the base address $Y alone resolves to; X is a byte or a register holding one")
+     "Push registers and jump to $Y + $Z, or to the base address $Y alone resolves to, with the return address in rJ; X is a byte, or a register whose number is used")
     (("PUSHGOI" "PUSHGO") "PUSHGO X, $Y, Z"
-     "Push registers and jump to $Y + Z; X is a byte or a register holding one")
+     "Push registers and jump to $Y + Z, with the return address in rJ; X is a byte, or a register whose number is used")
     (("POP") "POP X, YZ / POP xyz / POP"
      "Pop registers and return; the hole gets the last of the X returned values, the rest land above it in order; XYZ=xyz for the one-operand form; a bare POP is POP 0,0")
     (("GO") "GO $X, $Y, $Z / GO $X, $Y"
@@ -1204,49 +1241,49 @@ Leave one space when the text before POSITION already reaches COLUMN."
     (("GETA") "GETA $X, addr"
      "Get relative address into $X")
     (("GETAB") "GETAB $X, addr"
-     "Get relative address (backward hint)")
+     "Get relative address (backward target required)")
     (("GET") "GET $X, Z"
      "Read special register Z into $X")
     (("PUT") "PUT X, $Z"
-     "Write $Z into special register X")
+     "Write $Z into special register X; registers 8 to 18 are read-only and halt, rG must be from 32 to 255 and at least rL, and rA at most #3FFFF")
     (("PUTI" "PUT") "PUT X, Z"
-     "Write immediate Z into special register X")
+     "Write immediate Z into special register X; the limits are those of PUT X, $Z")
     (("SAVE") "SAVE $X, 0"
-     "Save register stack to memory")
+     "Push the context onto the register stack; $X must be global and receives its address")
     (("UNSAVE") "UNSAVE 0, $Z / UNSAVE $Z"
-     "Restore register stack from memory; the one-operand form is UNSAVE 0,$Z; bare UNSAVE is an error")
+     "Restore the context that $Z addresses; the one-operand form is UNSAVE 0,$Z; bare UNSAVE is an error")
     (("RESUME") "RESUME XYZ / RESUME"
-     "Resume after interrupt or trip; a bare RESUME is RESUME 0")
+     "Resume after a trip; a bare RESUME is RESUME 0")
     (("TRAP") "TRAP X, Y, Z / TRAP X, YZ / TRAP XYZ / TRAP"
-     "System call (see TRAP interface above); X, Y and Z (or X) are each a pure byte or a register; a bare TRAP is TRAP 0,0,0")
+     "System call, as TRAP 0,Code,Handle with a predefined Code such as Halt or Fputs; X, Y and Z (or X) are each a pure byte or a register; a bare TRAP is TRAP 0,0,0, which halts the program")
     (("HALT") "HALT"
      "checksmix extension — encodes as TRAP 0,Halt,0")
     (("TRIP") "TRIP X, Y, Z / TRIP X, YZ / TRIP XYZ / TRIP"
-     "Forced trip (software interrupt); X, Y and Z (or X) are each a pure byte or a register; a bare TRIP is TRIP 0,0,0")
+     "Trip to the handler at #00; X, Y and Z (or X) are each a pure byte or a register; a bare TRIP is TRIP 0,0,0")
     (("SYNC") "SYNC XYZ / SYNC"
-     "Synchronize memory/pipeline; a bare SYNC is SYNC 0")
+     "Synchronize; XYZ from 0 to 3 has no effect in checksmix, and a larger one halts; a bare SYNC is SYNC 0")
     (("SWYM") "SWYM / SWYM X / SWYM X, YZ / SWYM X, Y, Z"
      "Sympathize with your machinery (no-op); operands optional, default to zero; X, Y and Z are each a pure byte or a register")
     (("PRELD") "PRELD X, $Y, $Z / PRELD X, $Y"
-     "Prefetch data into cache, or into the range the base address $Y alone resolves to; X is a byte or a register holding one")
+     "Prefetch data into cache, or into the range the base address $Y alone resolves to; no effect in checksmix; X is a byte, or a register whose number is used")
     (("PRELDI" "PRELD") "PRELD X, $Y, Z"
-     "Prefetch data (immediate); X is a byte or a register holding one")
+     "Prefetch data (immediate); no effect in checksmix; X is a byte, or a register whose number is used")
     (("PREGO") "PREGO X, $Y, $Z / PREGO X, $Y"
-     "Prefetch for execution, or for the base address $Y alone resolves to; X is a byte or a register holding one")
+     "Prefetch for execution, or for the base address $Y alone resolves to; no effect in checksmix; X is a byte, or a register whose number is used")
     (("PREGOI" "PREGO") "PREGO X, $Y, Z"
-     "Prefetch for execution (immediate); X is a byte or a register holding one")
+     "Prefetch for execution (immediate); no effect in checksmix; X is a byte, or a register whose number is used")
     (("PREST") "PREST X, $Y, $Z / PREST X, $Y"
-     "Prestore data, or the range the base address $Y alone resolves to; X is a byte or a register holding one")
+     "Prestore data, or the range the base address $Y alone resolves to; no effect in checksmix; X is a byte, or a register whose number is used")
     (("PRESTI" "PREST") "PREST X, $Y, Z"
-     "Prestore data (immediate); X is a byte or a register holding one")
+     "Prestore data (immediate); no effect in checksmix; X is a byte, or a register whose number is used")
     (("SYNCD") "SYNCD X, $Y, $Z / SYNCD X, $Y"
-     "Synchronize data cache, or the range the base address $Y alone resolves to; X is a byte or a register holding one")
+     "Synchronize data cache, or the range the base address $Y alone resolves to; no effect in checksmix; X is a byte, or a register whose number is used")
     (("SYNCDI" "SYNCD") "SYNCD X, $Y, Z"
-     "Synchronize data cache (immediate); X is a byte or a register holding one")
+     "Synchronize data cache (immediate); no effect in checksmix; X is a byte, or a register whose number is used")
     (("SYNCID") "SYNCID X, $Y, $Z / SYNCID X, $Y"
-     "Synchronize instruction and data cache, or the range the base address $Y alone resolves to; X is a byte or a register holding one")
+     "Synchronize instruction and data cache, or the range the base address $Y alone resolves to; no effect in checksmix; X is a byte, or a register whose number is used")
     (("SYNCIDI" "SYNCID") "SYNCID X, $Y, Z"
-     "Synchronize instruction and data cache (immediate); X is a byte or a register holding one"))
+     "Synchronize instruction and data cache (immediate); no effect in checksmix; X is a byte, or a register whose number is used"))
   "One row per instruction form and directive: (SPELLINGS SYNTAX DESCRIPTION).
 SPELLINGS are the upper-case keywords the row documents.  SYNTAX lists
 the row's source forms, separated by \" / \".")
@@ -1324,13 +1361,14 @@ Report the text through eldoc's CALLBACK."
 ;;;; Mode
 
 (defun mmix-imenu-index ()
-  "Return an imenu index of the buffer's labels."
+  "Return an imenu index of the buffer's labels, local ones apart."
   (let (index)
     (save-excursion
       (goto-char (point-min))
       (while (not (eobp))
         (when-let* ((statement (mmix--line-statement))
-                    (label (mmix-statement-label statement)))
+                    (label (mmix-statement-label statement))
+                    ((not (string-match-p "\\`[0-9]H\\'" label))))
           (push (cons (string-remove-suffix ":" label)
                       (copy-marker (mmix-statement-label-beg statement)))
                 index))
@@ -1349,6 +1387,7 @@ Report the text through eldoc's CALLBACK."
   (setq-local comment-start "% ")
   (setq-local comment-start-skip "%+[ \t]*")
   (setq-local comment-column 40)
+  (setq-local compilation-error-screen-columns nil)
   (setq-local syntax-propertize-function #'mmix--syntax-propertize)
   (setq-local font-lock-defaults '(mmix-font-lock-keywords nil nil))
   (setq-local indent-line-function #'mmix-indent-line)

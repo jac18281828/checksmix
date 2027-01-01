@@ -23,6 +23,13 @@
 
 (require 'gud)
 
+(declare-function gud-step "ext:mmixdb" (arg))
+(declare-function gud-next "ext:mmixdb" (arg))
+(declare-function gud-stepi "ext:mmixdb" (arg))
+(declare-function gud-cont "ext:mmixdb" (arg))
+(declare-function gud-break "ext:mmixdb" (arg))
+(declare-function gud-print "ext:mmixdb" (arg))
+
 (defvaralias 'gud-mmixdb-marker-regexp 'gud-gdb-marker-regexp
   "Regexp matching mmixdb's stop marker.
 mmixdb's marker has gdb's `--fullname' shape, so this is gud's own gdb

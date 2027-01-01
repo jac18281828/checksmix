@@ -152,7 +152,7 @@ INCLUDE is a preprocessor stage outside the grammar."
               "Done\n"
               "Set\n"
               "\tHALT\n"
-              "Next:SUB $1,$1,1\n"
+              "Next: SUB $1,$1,1\n"
               ":Glob\tSWYM\n"
               "\tFOO\t$1\n")
     (should (eq (mmix-test--face-at "Main") 'font-lock-function-name-face))
@@ -262,6 +262,20 @@ A backslash inside a string is ordinary text, never a quoted quote;
     (should (eq (mmix-test--face-at ",0") nil))
     (should (eq (mmix-test--face-at "$1,2") 'font-lock-variable-name-face))))
 
+(ert-deftest mmix-a-lone-double-quote-stays-on-its-line ()
+  "Text after a statement may hold one double quote, with or without `%'."
+  (mmix-test--with-buffer
+      (concat "\tSET\t$1,3 a 6\" pipe\n"
+              "\tSET\t$2,4 % a 7\" pipe\n"
+              "Text\tBYTE\t'\"',\"end\",0\n"
+              "\tSET\t$3,5\n")
+    (should-not (mmix-test--face-at "pipe"))
+    (should (eq (mmix-test--face-at "SET" 2) 'font-lock-keyword-face))
+    (should (eq (mmix-test--face-at "pipe" 2) 'font-lock-comment-face))
+    (should (eq (mmix-test--face-at "\"end\"") 'font-lock-string-face))
+    (should (eq (mmix-test--face-at "'\"'") 'font-lock-string-face))
+    (should (eq (mmix-test--face-at "SET" 3) 'font-lock-keyword-face))))
+
 (ert-deftest mmix-numbers ()
   "Decimal, #hex, 0x hex, octal and negative literals are numbers.
 Digits inside a register, a symbol or a mnemonic are not."
@@ -307,6 +321,11 @@ colon, hex digits, comments and strings do not."
     (should (eq (mmix-test--face-at "RemEuclid\"") 'font-lock-string-face))
     (should (eq (mmix-test--face-at ":Glob\n") 'font-lock-function-name-face))
     (should-not (mmix-test--face-at "\tGlob\n"))))
+
+(ert-deftest mmix-a-reference-may-hold-colons ()
+  "`Lib:Sub' is coloured whole where it is used."
+  (mmix-test--with-buffer "Lib:Sub\tSWYM\n\tJMP\tLib:Sub\n"
+    (should (eq (mmix-test--face-at "Lib:Sub" 2) 'font-lock-function-name-face))))
 
 (ert-deftest mmix-names-hold-letters-of-any-language-and-emoji ()
   "A name in another script or an emoji is a label where defined and used."
@@ -417,6 +436,39 @@ operation column, not column 0."
                          "% header\n"
                          "\t; aside\n"))))
 
+(ert-deftest mmix-indent-keeps-local-labels-in-column-one ()
+  "A local label is a label, with a statement behind it or alone."
+  (should (equal (mmix-test--indent
+                  "2H SUB $1,$1,1\n PBNZ $1,2B\n3H\n9H   HALT\n")
+                 "2H\tSUB\t$1,$1,1\n\tPBNZ\t$1,2B\n3H\n9H\tHALT\n"))
+  (should (equal (mmix-test--indent "2h SUB $1,$1,1\n")
+                 "\t2h\tSUB $1,$1,1\n")))
+
+(ert-deftest mmix-indent-keeps-a-label-before-a-comment-in-column-one ()
+  "A name in column 1 is a label whatever follows it."
+  (dolist (source '("Loop // top\n" "Loop * top\n" "1H // top\n"))
+    (should (equal (mmix-test--indent source) source))))
+
+(ert-deftest mmix-indent-keeps-a-name-with-colons-whole ()
+  "`Lib:Sub' is one name."
+  (should (equal (mmix-test--indent "Lib:Sub SWYM\nLib:Sub:\tSWYM\n")
+                 "Lib:Sub\tSWYM\nLib:Sub: SWYM\n")))
+
+(ert-deftest mmix-indent-keeps-names-of-rare-letters-in-column-one ()
+  "`GREG·x' is a name, not `GREG' with a remark."
+  (dolist (source '("GREG·x\tSWYM\n" "℘\tSWYM\n" "HALT‿x\tSWYM\n"))
+    (should (equal (mmix-test--indent source) source))))
+
+(ert-deftest mmix-indent-adds-no-blank ()
+  "A blank in front of `+3' would turn it into a remark."
+  (dolist (source '("2H\tHALT+3\n" "Loop\tHALT+3\n" "\tHALT+3\n"))
+    (should (equal (mmix-test--indent source) source))))
+
+(ert-deftest mmix-indent-keeps-line-directives-in-column-one ()
+  "`# LINE \"FILE\"' is a line directive only in column 1."
+  (let ((source "# 40 \"lib.mms\"\n"))
+    (should (equal (mmix-test--indent source) source))))
+
 (ert-deftest mmix-indent-leaves-a-word-being-typed-in-the-operation-field ()
   "An indented lone word is an operation in progress, not a label."
   (should (equal (mmix-test--indent "  SETL\n") "\tSETL\n")))
@@ -432,10 +484,19 @@ operation column, not column 0."
     (set-buffer-modified-p nil)
     (setq buffer-file-name nil)))
 
+(ert-deftest mmix-error-columns-count-characters ()
+  "checksmix counts a tab as one column, and so does `next-error'."
+  (with-temp-buffer
+    (setq compilation-error-screen-columns t)
+    (mmix-mode)
+    (should-not compilation-error-screen-columns)))
+
 (ert-deftest mmix-imenu-lists-labels ()
   "imenu indexes labels and IS names, without trailing colons."
   (mmix-test--with-buffer "Main\tSETL\t$0,1\n\tADD\t$1,$1,1\nLoop:\n"
-    (should (equal (mapcar #'car (mmix-imenu-index)) '("Main" "Loop")))))
+    (should (equal (mapcar #'car (mmix-imenu-index)) '("Main" "Loop"))))
+  (mmix-test--with-buffer "Main\tSWYM\n1H\tSWYM\n"
+    (should (equal (mapcar #'car (mmix-imenu-index)) '("Main")))))
 
 (ert-deftest mmix-files-open-in-mmix-mode ()
   "A .mms file selects the mode."

@@ -73,5 +73,21 @@ absolute path is shortened for readability.")
         (catch 'started (mmixdb "mmixdb day-01/day-01.mms"))))
     (should-not chdir)))
 
+(ert-deftest mmixdb-byte-compiles-without-warnings ()
+  (let* ((dir (make-temp-file "mmixdb-" t))
+         (source (expand-file-name "mmixdb.el" dir)))
+    (unwind-protect
+        (progn
+          (copy-file (locate-library "mmixdb.el" t) source)
+          (with-temp-buffer
+            (should
+             (zerop
+              (call-process
+               (expand-file-name invocation-name invocation-directory)
+               nil t nil "--batch" "-Q"
+               "--eval" "(setq byte-compile-error-on-warn t)"
+               "-f" "batch-byte-compile" source)))))
+      (delete-directory dir t))))
+
 (provide 'mmixdb-test)
 ;;; mmixdb-test.el ends here
