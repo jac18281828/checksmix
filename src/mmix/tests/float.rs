@@ -3041,3 +3041,38 @@ fn test_infinity_against_a_finite_number_is_inside_only_an_infinite_radius() {
     }
     c.finish();
 }
+
+#[test]
+fn test_fadd_rounds_up_when_the_smaller_operand_comes_first() {
+    let (r, ra) = run_binop(0x04, 0x3C30000000000000, 0x3FF0000000000000, 0x20000);
+    assert_eq!(r, 0x3FF0000000000001, "result");
+    assert_eq!(ra, 0x20001, "rA");
+}
+
+#[test]
+fn test_fadd_with_a_max_operand_rounds_exactly() {
+    const Y: u64 = 0x7FC6E28194CAB8CE;
+    const MAX: u64 = 0x7FEFFFFFFFFFFFFF;
+    const SIGN: u64 = 1 << 63;
+    let mut c = RowChecks::default();
+    let rows = [
+        ("M1", Y, MAX | SIGN, 0x20000, 0xFFEA475F9ACD51CB, 0x20001),
+        ("M2", MAX | SIGN, Y, 0x20000, 0xFFEA475F9ACD51CB, 0x20001),
+        ("M3", Y | SIGN, MAX, 0x30000, 0x7FEA475F9ACD51CB, 0x30001),
+        ("M4", MAX, Y | SIGN, 0x30000, 0x7FEA475F9ACD51CB, 0x30001),
+        (
+            "M5",
+            0x7FE0000000000000,
+            MAX | SIGN,
+            0x20000,
+            0xFFDFFFFFFFFFFFFE,
+            0x20000,
+        ),
+    ];
+    for (row, y, z, ra_in, result, ra_out) in rows {
+        let (r, ra) = run_binop(0x04, y, z, ra_in);
+        c.check(row, "result", r, result);
+        c.check(row, "rA", ra, ra_out);
+    }
+    c.finish();
+}

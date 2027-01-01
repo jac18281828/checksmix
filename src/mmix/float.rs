@@ -237,14 +237,16 @@ impl MMix {
         None
     }
 
-    /// Veltkamp-Knuth 2Sum: returns `(s, err)` such that `s + err == a + b`
-    /// exactly, where `s = a + b` rounded to nearest-even. Valid for all
-    /// finite operands (no overflow case here — caller checks `s.is_finite()`).
+    /// Dekker's Fast2Sum on the operands ordered by magnitude: returns
+    /// `(s, err)` where `s = a + b` rounded to nearest-even.
+    /// `s + err == a + b` exactly for every pair of finite operands whose
+    /// `s` is finite, in either order. `err` is meaningless when `s` is not
+    /// finite.
     #[inline]
     pub(super) fn two_sum(a: f64, b: f64) -> (f64, f64) {
-        let s = a + b;
-        let bb = s - a;
-        let err = (a - (s - bb)) + (b - bb);
+        let (big, small) = if a.abs() >= b.abs() { (a, b) } else { (b, a) };
+        let s = big + small;
+        let err = small - (s - big);
         (s, err)
     }
 
