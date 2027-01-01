@@ -303,7 +303,8 @@ Each is (NAME . MEANING).")
 ;;;; Statements
 
 (defconst mmix--standalone-instructions
-  '("HALT" "SWYM" "ESPEC" "POP" "RESUME" "SYNC" "TRAP" "TRIP")
+  '("HALT" "SWYM" "ESPEC" "POP" "RESUME" "SYNC" "TRAP" "TRIP" "GREG"
+    "BYTE" "WYDE" "TETRA" "OCTA")
   "Instructions that form a whole statement with no operands.")
 
 (defconst mmix--single-operand-keywords

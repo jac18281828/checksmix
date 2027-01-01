@@ -144,7 +144,8 @@ that holds only a form feed is empty.
 
 An operation whose operand is optional, such as `TRAP`, `POP` or `GREG`, reads
 the next word as that operand. `TRAP stop here` fails because `stop` is an
-undefined symbol. Write `TRAP % stop here`.
+undefined symbol. Write `TRAP % stop here`. A data directive with no value takes
+only a `%` comment: `OCTA // note` is an error.
 
 **Blanks around commas.** checksmix accepts `TRAP 0, Time, 2`. MMIXAL ends the
 expression field at the first blank.
@@ -779,6 +780,7 @@ Most mnemonics take a fixed number of operands. These also take fewer:
 | bare `UNSAVE` / bare `SAVE` | error |
 | `NEG $X,z` / `NEGU $X,z` | the same as `NEG $X,0,z` |
 | `label GREG` with no operand | a global register holding 0 |
+| bare `BYTE` / `WYDE` / `TETRA` / `OCTA` | one zero of that size |
 | `PUSHJ`, `PUSHJB`, `PUSHGO` X | a byte or a register |
 | `PRELD`, `PREGO`, `PREST`, `SYNCD`, `SYNCID`, `STCO` X | a byte or a register |
 

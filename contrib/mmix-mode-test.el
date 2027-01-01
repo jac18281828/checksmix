@@ -169,6 +169,20 @@ INCLUDE is a preprocessor stage outside the grammar."
     (should (eq (mmix-test--face-at ":Glob") 'font-lock-function-name-face))
     (should-not (mmix-test--face-at "FOO"))))
 
+(ert-deftest mmix-a-lone-directive-with-optional-values-is-an-operation ()
+  "In column 1 it is no label, so it has help and TAB indents it."
+  (dolist (directive '("GREG" "BYTE" "WYDE" "TETRA" "OCTA"))
+    (dolist (tail '("\n" " % note\n"))
+      (mmix-test--with-buffer (concat directive tail)
+        (should (eq (mmix-test--face-at directive)
+                    'font-lock-preprocessor-face))
+        (goto-char (point-min))
+        (let (reported)
+          (mmix-eldoc-function (lambda (text &rest _) (setq reported text)))
+          (should (string-match-p directive (or reported "")))))
+      (should (string-prefix-p (concat "\t" directive)
+                               (mmix-test--indent (concat directive tail)))))))
+
 (ert-deftest mmix-single-operand-statements-take-a-keyword-named-operand ()
   "A lone keyword-named word after a single-operand keyword is its operand.
 checksmix assembles `JMP ADD' as a jump to ADD; `Loc HALT' and `Set
