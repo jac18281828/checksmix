@@ -157,10 +157,10 @@ expression field at the first blank.
 | `GREG` | `[label] GREG expr` / `[label] GREG` | Allocate a global register that starts at *expr*, or at 0; the label names the register |
 | `IS` | `Name IS expr` | Define a name for a number or a register |
 | `PREFIX` | `PREFIX str` | Put *str* in front of later names, except those that begin with `:` |
-| `BYTE` | `BYTE expr,...` | Emit one byte for each value, and the UTF-8 bytes of each string |
-| `WYDE` | `WYDE expr,...` | Emit one 16-bit wyde for each value, and one for each character in a string |
-| `TETRA` | `TETRA expr,...` | Emit one 32-bit tetra for each value, and one for each character in a string |
-| `OCTA` | `OCTA expr,...` | Emit one 64-bit octa for each value, and one for each character in a string |
+| `BYTE` | `BYTE expr,...` / `BYTE` | Emit one byte for each value, and the UTF-8 bytes of each string; with no value, one zero byte |
+| `WYDE` | `WYDE expr,...` / `WYDE` | Emit one 16-bit wyde for each value, and one for each character in a string; with no value, one zero wyde |
+| `TETRA` | `TETRA expr,...` / `TETRA` | Emit one 32-bit tetra for each value, and one for each character in a string; with no value, one zero tetra |
+| `OCTA` | `OCTA expr,...` / `OCTA` | Emit one 64-bit octa for each value, and one for each character in a string; with no value, one zero octa |
 | `LOCAL` | `LOCAL expr` | Fail assembly if register *expr* turns out to be global |
 | `BSPEC` | `BSPEC expr` | Open special mode |
 | `ESPEC` | `ESPEC` | Close special mode |

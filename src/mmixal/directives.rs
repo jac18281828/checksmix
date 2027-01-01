@@ -37,7 +37,7 @@ impl MMixAssembler {
     /// one unit per character to the other directives; every other primary
     /// contributes one, matching what pass 2's `eval_data_value_items` emits
     /// (`n₁ + … + n_k − k + 1` items for a value holding k strings, per
-    /// `MMIX.md`).
+    /// `MMIX.md`). A directive with no value is one unit.
     pub(super) fn data_directive_size(
         &self,
         pair: pest::iterators::Pair<Rule>,
@@ -47,7 +47,9 @@ impl MMixAssembler {
 
         let unit_width = Self::data_directive_unit_width(directive.as_rule())?;
         let string_unit = Self::string_unit(directive.as_rule());
-        let values = parts.next().ok_or("Missing data values")?;
+        let Some(values) = parts.next() else {
+            return Ok(unit_width);
+        };
 
         let mut unit_count = 0u64;
         for value in values.into_inner() {
@@ -195,14 +197,17 @@ impl MMixAssembler {
     /// Parse a data directive and expand its value list to one instruction
     /// per unit (e.g. `BYTE "Hello"` becomes five `BYTE` instructions). A
     /// value that doesn't fit its unit warns and keeps its low bytes, the
-    /// MMIXAL reference's own rule for a data directive.
+    /// MMIXAL reference's own rule for a data directive. An empty
+    /// operand field is equivalent to `0`, so it gives one zero unit.
     pub(super) fn parse_data_directive(
         &mut self,
         pair: pest::iterators::Pair<Rule>,
     ) -> Result<Vec<MMixInstruction>, String> {
         let mut parts = pair.into_inner();
         let directive_kind = parts.next().ok_or("Empty data directive")?.as_rule();
-        let values_pair = parts.next().ok_or("Missing data values")?;
+        let Some(values_pair) = parts.next() else {
+            return Ok(vec![Self::data_directive_unit(directive_kind, 0)?]);
+        };
         let unit_width = Self::data_directive_unit_width(directive_kind)?;
         let unit = Self::data_unit_name(unit_width);
         let mask = Self::data_unit_mask(unit_width);

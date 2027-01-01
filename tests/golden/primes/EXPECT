@@ -1,0 +1,28 @@
+# The 25 primes below 100.
+# It halts with the count from its last Fputs, 3 bytes, still in $255.
+exit 3
+line 02
+line 03
+line 05
+line 07
+line 11
+line 13
+line 17
+line 19
+line 23
+line 29
+line 31
+line 37
+line 41
+line 43
+line 47
+line 53
+line 59
+line 61
+line 67
+line 71
+line 73
+line 79
+line 83
+line 89
+line 97

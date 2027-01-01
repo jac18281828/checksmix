@@ -162,11 +162,14 @@ data_group_primary = {
 data_value = { data_expr }
 data_values = { data_value ~ ("," ~ data_value)* }
 
+// The end of a statement's operand field. Silent and negated, so a
+// syntax error names the missing value and not this rule.
+operand_end = _{ !(!(";" | NEWLINE) ~ ANY) }
+
+// The values may be left out only where the operand field is empty.
 data_directive = {
-    directive_byte ~ data_values |
-    directive_wyde ~ data_values |
-    directive_tetra ~ data_values |
-    directive_octa ~ data_values
+    (directive_byte | directive_wyde | directive_tetra | directive_octa)
+    ~ (data_values | operand_end)
 }
 
 greg_directive = { directive_greg ~ expr? }

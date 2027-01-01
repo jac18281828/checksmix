@@ -752,14 +752,14 @@ rest of the line into a comment."
      "Open special mode, expr from 0 to 65535 being its type; only IS, PREFIX, GREG, LOCAL and the four data directives are legal until ESPEC, and their data goes into the object file as one special record, leaving memory and the location counter alone")
     (("ESPEC") "ESPEC"
      "Close the special mode BSPEC opened")
-    (("BYTE") "BYTE expr,..."
-     "Emit one byte for each value, and the UTF-8 bytes of each string")
-    (("WYDE") "WYDE expr,..."
-     "Emit one 16-bit wyde for each value, and one for each character in a string")
-    (("TETRA") "TETRA expr,..."
-     "Emit one 32-bit tetra for each value, and one for each character in a string")
-    (("OCTA") "OCTA expr,..."
-     "Emit one 64-bit octa for each value, and one for each character in a string")
+    (("BYTE") "BYTE expr,... / BYTE"
+     "Emit one byte for each value, and the UTF-8 bytes of each string; one zero byte if the values are omitted")
+    (("WYDE") "WYDE expr,... / WYDE"
+     "Emit one 16-bit wyde for each value, and one for each character in a string; one zero wyde if the values are omitted")
+    (("TETRA") "TETRA expr,... / TETRA"
+     "Emit one 32-bit tetra for each value, and one for each character in a string; one zero tetra if the values are omitted")
+    (("OCTA") "OCTA expr,... / OCTA"
+     "Emit one 64-bit octa for each value, and one for each character in a string; one zero octa if the values are omitted")
     (("INCLUDE") "INCLUDE file / INCLUDE \"file\""
      "Assemble the named file as if inserted here, resolved relative to the including file; quote a name that holds a blank or a %; recursive, cycles are an error")
     (("SET") "SET $X, $Y / SET $X, imm"

@@ -511,13 +511,19 @@ impl MMixAssembler {
     }
 
     /// Whether the label of `label_pair` is no mnemonic and no directive.
+    /// A data directive is complete without values, so its name alone
+    /// parses and gives no keyword error.
     fn names_no_keyword(label_pair: &pest::iterators::Pair<Rule>) -> bool {
+        use pest::Parser;
+
         let name = label_pair
             .clone()
             .into_inner()
             .next()
             .map_or(label_pair.as_str(), |id| id.as_str());
-        name.contains(':') || Self::recognized_keyword_error(name, 0, name, 0).is_none()
+        name.contains(':')
+            || (MMixalParser::parse(Rule::data_directive, name).is_err()
+                && Self::recognized_keyword_error(name, 0, name, 0).is_none())
     }
 
     /// Whether the label of `label_pair` takes `remark` as its comment.
