@@ -33,6 +33,29 @@ impl FpOp {
             FpOp::Div => MMix::fdiv_exceeds_thresholds(a, b),
         }
     }
+
+    /// Whether the exact result, rounded to 53 bits in `mode` with no lower
+    /// limit on the exponent, is below `2^-1022` in magnitude, for a result
+    /// stored as `2^-1022`. A sum that small is exact.
+    #[cold]
+    #[inline(never)]
+    fn rounds_below_normal(self, a: f64, b: f64, mode: u64) -> bool {
+        let lift = 2f64.powi(600);
+        let (near, err) = match self {
+            FpOp::Add => return false,
+            FpOp::Mul => {
+                let a = a * lift;
+                let near = a * b;
+                (near, MMix::fmul_error_sign(a, b, near))
+            }
+            FpOp::Div => {
+                let a = a * lift;
+                let near = a / b;
+                (near, MMix::fdiv_error_sign(a, b, near))
+            }
+        };
+        MMix::apply_directed_rounding(near, err, mode).abs() < f64::MIN_POSITIVE * lift
+    }
 }
 
 impl MMix {
@@ -450,9 +473,14 @@ impl MMix {
     /// Callers filter NaN operands and invalid operations first — `a`,
     /// `b` and `r_near` are never NaN here.
     ///
+    /// A tiny result, nonzero and below `2^-1022` in magnitude after rounding
+    /// to 53 bits with no lower limit on the exponent, raises U when it is
+    /// inexact or U is enabled. It is stored as a subnormal, as zero or as
+    /// `2^-1022`.
     /// `true_result_is_zero` resolves a zero delivered result: U means the
     /// result was too small to represent, so a true result of exactly zero is
-    /// never an underflow. Only the caller knows which its zero was.
+    /// never an underflow. The caller knows which its zero was, except that a
+    /// zero operand always makes it exact.
     ///
     /// `op` identifies the caller: it selects `FADD`/`FSUB`'s ROUND_DOWN
     /// zero-sign rule (`FMUL`/`FDIV` keep the ordinary sign-of-product
@@ -505,16 +533,27 @@ impl MMix {
             flags |= RA_O;
         }
         if operands_finite
-            && a != 0.0
-            && b != 0.0
-            && (result.is_subnormal() || (result == 0.0 && !true_result_is_zero))
+            && result.abs() <= f64::MIN_POSITIVE
+            && (result.is_subnormal()
+                || (result == 0.0 && !true_result_is_zero && a != 0.0 && b != 0.0)
+                || (result.abs() == f64::MIN_POSITIVE
+                    && err != 0.0
+                    && op.rounds_below_normal(a, b, mode)))
         {
-            let trip_enabled = (self.get_special(SpecialReg::RA) >> 8) & RA_U != 0;
-            if trip_enabled || err != 0.0 {
-                flags |= RA_U;
-            }
+            flags |= self.underflow_flag(err != 0.0);
         }
         (result, flags)
+    }
+
+    /// The U bit a tiny result raises: set when the result is inexact or rA
+    /// enables U.
+    #[inline]
+    pub(super) fn underflow_flag(&self, inexact: bool) -> u64 {
+        if inexact || (self.get_special(SpecialReg::RA) >> 8) & RA_U != 0 {
+            RA_U
+        } else {
+            0
+        }
     }
 
     /// Finalize a unary FP op (`FSQRT`). Same shape as `finalize_fp_binop`.
@@ -544,7 +583,7 @@ impl MMix {
     /// decided from the operands' exact bits rather than a host `a / b`
     /// division, whose quotient can already have lost the bits the
     /// remainder needs. Always exactly representable for finite `a` and
-    /// nonzero finite `b`, whatever the exponent gap, and raises nothing.
+    /// nonzero finite `b`, whatever the exponent gap.
     ///
     /// A zero remainder takes the sign of the dividend, per IEEE 754.
     #[inline]
@@ -820,6 +859,10 @@ impl MMix {
     /// `SFLOT`'s family rounds straight from the integer through
     /// `int_to_f32_rounded` and never reaches this.
     ///
+    /// U is raised for a tiny result, nonzero and below `2^-126` in magnitude
+    /// after rounding to 24 bits with no lower limit on the exponent, when it
+    /// is inexact or U is enabled.
+    ///
     /// `value` is never NaN: `STSF` quiets and truncates a NaN's bits
     /// itself, bypassing this.
     #[inline]
@@ -870,16 +913,30 @@ impl MMix {
             flags |= RA_O;
         }
         let inexact = value.is_finite() && result != value;
-        if value != 0.0 && (narrowed == 0.0 || narrowed.is_subnormal()) {
-            let trip_enabled = (self.get_special(SpecialReg::RA) >> 8) & RA_U != 0;
-            if trip_enabled || inexact {
-                flags |= RA_U;
-            }
+        if magnitude < f32::MIN_POSITIVE as f64
+            && value != 0.0
+            && Self::stays_below_short_normal(value, mode)
+        {
+            flags |= self.underflow_flag(inexact);
         }
         if inexact {
             flags |= RA_X;
         }
         (result, flags)
+    }
+
+    /// Whether `value`, below `2^-126` in magnitude, stays there when rounded
+    /// to 24 bits in `mode` with no lower limit on the exponent. `2^-150` is
+    /// the spacing of those values just below `2^-126`.
+    #[inline]
+    fn stays_below_short_normal(value: f64, mode: u64) -> bool {
+        let normal = f32::MIN_POSITIVE as f64;
+        let spacing = normal * f32::EPSILON as f64 / 2.0;
+        match (mode, value.is_sign_negative()) {
+            (0, _) => value.abs() < normal - spacing / 2.0,
+            (2, false) | (3, true) => value.abs() <= normal - spacing,
+            _ => true,
+        }
     }
 
     /// `STSF`/`STSFI`'s narrowing: a NaN quiets and truncates its own bits

@@ -504,14 +504,18 @@ To decide whether O is raised, MMIX rounds the exact result in the current mode
 as if the exponent had no limit. O is raised if that value is beyond max. A
 result slightly above max in `ROUND_OFF` rounds back to max and raises only X.
 
-**Underflow.** A result that is rounded to a subnormal number or to zero raises
-U and X. An exact subnormal result raises U only if U is enabled, and never when
-an operand is zero. `FREM` and `FSQRT` never raise U.
+**Underflow.** A result is tiny when, rounded to 53 bits (24 for `STSF`) in the
+current mode with no lower limit on the exponent, it is nonzero and smaller in
+magnitude than the smallest normal number, 2^−1022 (2^−126). A tiny result that
+cannot be stored exactly raises U and X, even when it is stored as the smallest
+normal number. One stored exactly, a remainder from `FREM` included, raises U
+only if U is enabled. An exact zero never raises U, and `FSQRT` never gives a
+subnormal result.
 
-**No exception.** A subnormal operand raises nothing, and neither does ±∞
-divided by ±0, which is an exact infinity. `DIVU` never raises D. If `$Z` is not
-greater than `rD`, including when it is zero, `DIVU` sets `$X` to `rD` and `rR`
-to `$Y`.
+**No exception.** A subnormal operand raises nothing by itself, and neither does
+±∞ divided by ±0, which is an exact infinity. `DIVU` never raises D. If `$Z` is
+not greater than `rD`, including when it is zero, `DIVU` sets `$X` to `rD` and
+`rR` to `$Y`.
 
 ### User trips
 

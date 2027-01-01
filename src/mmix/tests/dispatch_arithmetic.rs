@@ -1024,8 +1024,7 @@ fn test_exact_subnormal_result_raises_no_underflow() {
 #[test]
 fn test_subnormal_plus_zero_raises_no_underflow() {
     let mut mmix = MMix::new();
-    // A subnormal result that merely reproduces a subnormal operand lost
-    // nothing; the nonzero-operand guard keeps U off it.
+    // An exact subnormal result raises no U while U is not enabled.
     mmix.set_register(2, 1u64); // smallest positive subnormal
     mmix.set_register(3, 0.0f64.to_bits());
     mmix.write_tetra(0, 0x04010203); // FADD

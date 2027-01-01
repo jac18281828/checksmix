@@ -335,6 +335,10 @@ impl MMix {
                 }
                 let r = Self::ieee_remainder(a, b);
                 self.set_register(x, Self::f64_to_u64(r));
+                if r.is_subnormal() {
+                    let flags = self.underflow_flag(false);
+                    return self.raise_exceptions(flags, op_byte, x, y, z, y_val, z_val);
+                }
                 self.raise_exceptions(0, op_byte, x, y, z, y_val, z_val)
             }
             Opcode::FINT => {

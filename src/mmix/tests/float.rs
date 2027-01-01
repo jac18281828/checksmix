@@ -1464,7 +1464,7 @@ fn test_exact_cancellation_fsub_raises_no_underflow() {
 #[test]
 fn test_frem_exact_zero_raises_no_underflow() {
     let mut mmix = MMix::new();
-    // The IEEE remainder is exact by definition, so FREM cannot underflow.
+    // An exact zero remainder is not an underflow.
     mmix.set_register(2, (-3.0f64).to_bits());
     mmix.set_register(3, 1.5f64.to_bits());
     mmix.write_tetra(0, 0x16010203); // FREM
@@ -3074,5 +3074,253 @@ fn test_fadd_with_a_max_operand_rounds_exactly() {
         c.check(row, "result", r, result);
         c.check(row, "rA", ra, ra_out);
     }
+    c.finish();
+}
+
+/// Run `$1 <- $2 op $3` at `#100` with U's handler loaded at `#60`.
+fn run_with_u_vector(opcode: u8, y_bits: u64, z_bits: u64, ra_in: u64) -> MMix {
+    let mut mmix = MMix::new();
+    load_tetra(&mut mmix, 0x60, 0xFD000000);
+    mmix.set_special(SpecialReg::RA, ra_in);
+    mmix.set_pc(0x100);
+    mmix.set_register(2, y_bits);
+    mmix.set_register(3, z_bits);
+    mmix.write_tetra(0x100, ((opcode as u32) << 24) | 0x010203);
+    assert!(mmix.execute_instruction());
+    mmix
+}
+
+#[test]
+fn test_every_exact_subnormal_result_raises_u_only_when_enabled() {
+    const FADD: u8 = 0x04;
+    const FSUB: u8 = 0x06;
+    const FMUL: u8 = 0x10;
+    const FDIV: u8 = 0x14;
+    const FREM: u8 = 0x16;
+    const SIGN: u64 = 1 << 63;
+    const S: u64 = 5;
+    const ONE: u64 = 0x3FF0000000000000;
+    const MIN: u64 = 0x0010000000000000;
+    const INF: u64 = 0x7FF0000000000000;
+    let rows = [
+        ("0 + s", FADD, 0, S, S, true),
+        ("0 + -s", FADD, 0, S | SIGN, S | SIGN, true),
+        ("s + 0", FADD, S, 0, S, true),
+        ("-s + 0", FADD, S | SIGN, 0, S | SIGN, true),
+        ("s - 0", FSUB, S, 0, S, true),
+        ("-s - 0", FSUB, S | SIGN, 0, S | SIGN, true),
+        ("0 - s", FSUB, 0, S, S | SIGN, true),
+        ("0 - -s", FSUB, 0, S | SIGN, S, true),
+        (
+            "normal rem",
+            FREM,
+            MIN + MIN / 2,
+            MIN,
+            SIGN | (MIN / 2),
+            true,
+        ),
+        (
+            "-normal rem",
+            FREM,
+            SIGN | (MIN + MIN / 2),
+            MIN,
+            MIN / 2,
+            true,
+        ),
+        ("subnormal rem", FREM, S, 3, SIGN | 1, true),
+        ("-subnormal rem", FREM, SIGN | S, 3, 1, true),
+        ("s rem inf", FREM, S, INF, S, true),
+        ("-s rem inf", FREM, SIGN | S, INF, SIGN | S, true),
+        ("min + 0", FADD, MIN, 0, MIN, false),
+        ("-min + 0", FADD, SIGN | MIN, 0, SIGN | MIN, false),
+        ("0 * 1", FMUL, 0, ONE, 0, false),
+        ("0 / 1", FDIV, 0, ONE, 0, false),
+    ];
+    let mut c = RowChecks::default();
+    for (row, opcode, y, z, result, tiny) in rows {
+        for ra_in in [0, RA_U << 8] {
+            let row = format!("{row} rA {ra_in:#x}");
+            let mmix = run_with_u_vector(opcode, y, z, ra_in);
+            let pc = if tiny && ra_in != 0 { 0x60 } else { 0x104 };
+            c.check(&row, "result", mmix.get_register(1), result);
+            c.check(&row, "pc", mmix.get_pc(), pc);
+            c.check(&row, "rA", mmix.get_special(SpecialReg::RA), ra_in);
+        }
+    }
+    c.finish();
+}
+
+#[test]
+fn test_frem_underflow_trip_hands_the_handler_its_operands() {
+    let y = 0x0018000000000000;
+    let z = 0x0010000000000000;
+    let mmix = run_with_u_vector(0x16, y, z, RA_U << 8);
+    assert_eq!(mmix.get_pc(), 0x60);
+    assert_eq!(mmix.get_special(SpecialReg::RW), 0x104);
+    assert_eq!(mmix.get_special(SpecialReg::RX), 0x8000000016010203);
+    assert_eq!(mmix.get_special(SpecialReg::RY), y);
+    assert_eq!(mmix.get_special(SpecialReg::RZ), z);
+    assert_eq!(mmix.get_special(SpecialReg::RA), RA_U << 8);
+}
+
+/// `(stored, flags)` of one boundary operation, for a positive result, when
+/// the mode rounds to nearest, away from zero and toward zero.
+type Boundary = [(u64, u64); 3];
+
+/// Runs `run` for both signs in every mode with U enabled and not, against
+/// the row's outcome. U without X marks an exact tiny result, which raises U
+/// only when enabled.
+fn check_boundary(
+    c: &mut RowChecks,
+    row: &str,
+    sign_bit: u64,
+    outcomes: Boundary,
+    run: impl Fn(bool, u64) -> MMix,
+    stored: impl Fn(&MMix) -> u64,
+) {
+    for mode in 0..4u64 {
+        for negative in [false, true] {
+            let column = match (mode, negative) {
+                (0, _) => 0,
+                (2, false) | (3, true) => 1,
+                _ => 2,
+            };
+            let (magnitude, flags) = outcomes[column];
+            for enable in [0, RA_U << 8] {
+                let flags = if flags == RA_U && enable == 0 {
+                    0
+                } else {
+                    flags
+                };
+                let trips = enable != 0 && flags & RA_U != 0;
+                let recorded = if trips { flags & !RA_U } else { flags };
+                let ra_in = (mode << RA_ROUND_SHIFT) | enable;
+                let mmix = run(negative, ra_in);
+                let row = format!("{row} negative {negative} rA {ra_in:#x}");
+                let sign = if negative { sign_bit } else { 0 };
+                c.check(&row, "stored", stored(&mmix), magnitude | sign);
+                c.check(&row, "pc", mmix.get_pc(), if trips { 0x60 } else { 0x104 });
+                let ra = mmix.get_special(SpecialReg::RA);
+                c.check(&row, "rA", ra, ra_in | recorded);
+            }
+        }
+    }
+}
+
+fn check_binop_boundary(c: &mut RowChecks, row: &str, opcode: u8, y: u64, z: u64, to: Boundary) {
+    const SIGN: u64 = 1 << 63;
+    check_boundary(
+        c,
+        row,
+        SIGN,
+        to,
+        |negative, ra_in| {
+            let y = if negative { y | SIGN } else { y };
+            run_with_u_vector(opcode, y, z, ra_in)
+        },
+        |mmix| mmix.get_register(1),
+    );
+}
+
+const MIN: u64 = 0x0010000000000000;
+const MAX_SUBNORMAL: u64 = MIN - 1;
+
+#[test]
+fn test_fmul_is_tiny_when_the_unbounded_rounding_is_below_the_smallest_normal() {
+    const FMUL: u8 = 0x10;
+    const BELOW_ONE: u64 = 0x3FEFFFFFFFFFFFFF;
+    let both = RA_U | RA_X;
+    let mut c = RowChecks::default();
+    // 2^-1022 (1 - 2^-53): tiny, and stored as the smallest normal.
+    let tiny = [(MIN, both), (MIN, both), (MAX_SUBNORMAL, both)];
+    check_binop_boundary(&mut c, "tiny", FMUL, MIN, BELOW_ONE, tiny);
+    // 2^-1022 (1 - 2^-104): the unbounded rounding reaches 2^-1022.
+    let reaches = [(MIN, RA_X), (MIN, RA_X), (MAX_SUBNORMAL, both)];
+    check_binop_boundary(
+        &mut c,
+        "reaches",
+        FMUL,
+        MIN + 1,
+        0x3FEFFFFFFFFFFFFE,
+        reaches,
+    );
+    // Tiny to nearest; rounding away from zero reaches 2^-1022.
+    let by_mode = [(MIN, both), (MIN, RA_X), (MAX_SUBNORMAL, both)];
+    check_binop_boundary(
+        &mut c,
+        "by mode",
+        FMUL,
+        0x0010000002000001,
+        0x3FEFFFFFFBFFFFFE,
+        by_mode,
+    );
+    let above = [(MIN, RA_X), (MIN + 1, RA_X), (MIN, RA_X)];
+    check_binop_boundary(&mut c, "above", FMUL, MIN + 1, BELOW_ONE, above);
+    let exact = [(MIN / 2, RA_U); 3];
+    check_binop_boundary(&mut c, "exact", FMUL, MIN, 0.5f64.to_bits(), exact);
+    c.finish();
+}
+
+#[test]
+fn test_fdiv_is_tiny_when_the_unbounded_rounding_is_below_the_smallest_normal() {
+    const FDIV: u8 = 0x14;
+    let both = RA_U | RA_X;
+    let mut c = RowChecks::default();
+    // 2^-1022 (1 - 2^-53): the largest quotient below 2^-1022.
+    let tiny = [(MIN, both), (MIN, both), (MAX_SUBNORMAL, both)];
+    check_binop_boundary(
+        &mut c,
+        "tiny",
+        FDIV,
+        0x064FFFFFFFFFFFFF,
+        0x4630000000000000,
+        tiny,
+    );
+    let above = [(MIN + 1, RA_X), (MIN + 1, RA_X), (MIN, RA_X)];
+    check_binop_boundary(&mut c, "above", FDIV, MIN, 0x3FEFFFFFFFFFFFFF, above);
+    let exact = [(MIN / 2, RA_U); 3];
+    check_binop_boundary(&mut c, "exact", FDIV, MIN, 2.0f64.to_bits(), exact);
+    c.finish();
+}
+
+#[test]
+fn test_stsf_is_tiny_when_the_unbounded_rounding_is_below_the_smallest_normal() {
+    const SHORT_MIN: u64 = 0x00800000;
+    let both = RA_U | RA_X;
+    let mut c = RowChecks::default();
+    let mut check = |row: &str, value: u64, to: Boundary| {
+        check_boundary(
+            &mut c,
+            row,
+            1 << 31,
+            to,
+            |negative, ra_in| {
+                let mut mmix = MMix::new();
+                load_tetra(&mut mmix, 0x60, 0xFD000000);
+                mmix.set_special(SpecialReg::RA, ra_in);
+                mmix.set_pc(0x100);
+                mmix.set_register(1, value | (u64::from(negative) << 63));
+                mmix.set_register(2, 0x200);
+                mmix.write_tetra(0x100, 0xB0010203);
+                assert!(mmix.execute_instruction());
+                mmix
+            },
+            |mmix| u64::from(mmix.read_tetra(0x200)),
+        );
+    };
+    // 2^-126 (1 - 2^-24)
+    let tiny = [(SHORT_MIN, both), (SHORT_MIN, both), (SHORT_MIN - 1, both)];
+    check("tiny", 0x380FFFFFE0000000, tiny);
+    // 2^-126 (1 - 2^-26)
+    let reaches = [(SHORT_MIN, RA_X), (SHORT_MIN, RA_X), (SHORT_MIN - 1, both)];
+    check("reaches", 0x380FFFFFF8000000, reaches);
+    // 2^-126 (1 - 2^-25), halfway at 24 bits
+    check("halfway", 0x380FFFFFF0000000, reaches);
+    // 2^-126 (1 + 2^-30)
+    let above = [(SHORT_MIN, RA_X), (SHORT_MIN + 1, RA_X), (SHORT_MIN, RA_X)];
+    check("above", 0x3810000000400000, above);
+    // 2^-130
+    check("exact", 0x37D0000000000000, [(0x00080000, RA_U); 3]);
+    check("zero", 0, [(0, 0); 3]);
     c.finish();
 }
