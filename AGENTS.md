@@ -8,6 +8,23 @@ Establish functionality from canonical reference prior to implementation
 
 [Instruction Reference](https://mmix.cs.hm.edu/doc/instructions/)
 
+## Truth
+
+checksmix is written from first principles. Truth comes from the published
+definition of MMIX, or from the fundamental principles of mathematics and
+machine architecture, such as IEEE 754. `MMIX.md` documents our implementation
+and its source language, which differs in parts from TAOCP Fascicle 1.
+
+Another implementation is evidence, not truth, and so is our own past output. A
+difference from one is a question, not necessarily a bug. A bug report must
+indicate the truth that is violated.
+
+Do not cite another implementation's source code as a reason for our
+implementation. First state and understand each change in our own terms.
+
+When faced with ambiguity or contradiction, discuss what should be done before
+implementation.
+
 ## Workflow
 1. Summarize current behavior and invariants before proposing edits.
 2. **Ask each time** — `Cargo.toml` deps, cross-module or public-API refactors, file deletions,
