@@ -25,7 +25,8 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-GitHub runs these and a few more on your pull request.
+GitHub runs these and a few more on your pull request. Each push to `main` is
+also tested on Linux Arm, macOS and Windows.
 
 ## Test your change
 

@@ -1,0 +1,58 @@
+# Lints and tests every push to main on Linux x86_64, Linux Arm64, macOS Arm64
+# and Windows x86_64. Run it by hand to check a branch before it lands.
+name: platforms
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            runner: ubuntu-latest
+          - name: linux-arm64
+            runner: ubuntu-24.04-arm
+          - name: macos-arm64
+            runner: macos-latest
+          - name: windows-x86_64
+            runner: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Run clippy
+        run: cargo clippy --all-targets --all-features --no-deps -- -D warnings
+      - name: Run tests
+        if: ${{ !cancelled() }}
+        run: cargo test --no-fail-fast
+      - name: Run tests without default features
+        if: ${{ !cancelled() }}
+        run: cargo test --no-default-features --no-fail-fast
+      - name: Run all_instructions_test
+        if: ${{ !cancelled() }}
+        run: |
+          output=$(cargo run --bin checksmix -- run examples/all_instructions_test.mms) && status=0 || status=$?
+          echo "$output"
+          grep -qx 'All tests passed!' <<< "$output"
+          exit "$status"
