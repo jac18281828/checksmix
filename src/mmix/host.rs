@@ -119,8 +119,9 @@ pub trait Host: Any {
     /// report through `diagnostic` instead.
     ///
     /// `arg255` and `result255` do not mean the same thing for every trap:
-    /// - `Halt` never writes `$255`, so `result255` is simply the exit code
-    ///   the program supplied in `$255` before the trap, echoed back.
+    /// - `Halt` never writes `$255`, so `result255` is the whole register the
+    ///   program supplied before the trap, echoed back; the exit code is its
+    ///   low 8 bits.
     /// - `Time` takes its unit in `arg` (the Z operand), not in `$255`, so
     ///   `arg255` is stale on entry and only `result255` reflects the trap.
     /// - `Fputc` and `Fclose` leave a status in `result255` (0 on success,

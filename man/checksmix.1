@@ -116,17 +116,18 @@ is a positive integer; without
 a program runs until it halts.
 .SH EXIT STATUS
 .B run
-exits with
+exits with the low 8 bits of
 .B $255
-mod 256 when the program executes
+when the program executes
 .BR "TRAP 0,Halt,0" ,
 and with 1 when assembly or loading fails or the machine halts any other
 way. With
 .BR \-\-max\-steps ,
 .B run
-exits 124 when the budget runs out; since a program halting with
+exits 124 when the budget runs out; since a program that halts with 124 in
+the low 8 bits of
 .B $255
-mod 256 = 124 exits 124 too, the stderr line tells the two apart.
+exits 124 too, the stderr line tells the two apart.
 .PP
 When the reader of standard output has gone, as in
 .BR "checksmix run prog.mms | head" ,

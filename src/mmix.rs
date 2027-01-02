@@ -62,8 +62,8 @@ pub struct MMix {
     /// and never reassigned).
     file_handles: HashMap<u8, FileHandle>,
 
-    /// Process exit code: the `Halt` trap sets it from `$255`; every other
-    /// halt sets it to 1.
+    /// Process exit code: the `Halt` trap sets it from the low 8 bits of
+    /// `$255`; every other halt sets it to 1.
     exit_code: u64,
 
     /// Where process-level effects (writes, the clock, diagnostics, trap
@@ -324,8 +324,8 @@ impl MMix {
         self.pc = self.pc.wrapping_add(4);
     }
 
-    /// Get the process exit code: `$255`, unreduced, after a `Halt` trap
-    /// — `process::exit` takes it mod 256 — or 1 after any other halt.
+    /// Get the process exit code, 0 to 255: the low 8 bits of `$255` after a
+    /// `Halt` trap, or 1 after any other halt.
     pub fn get_exit_code(&self) -> u64 {
         self.exit_code
     }

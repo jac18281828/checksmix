@@ -64,7 +64,8 @@ A program starts in this state:
   `#8000000600000000` and `rV` is `#369C200400000000` (TAOCP Vol. 1
   Fascicle 1, p. 90).
 
-`TRAP 0,Halt,0` ends the program with `$255` mod 256 as the exit status.
+`TRAP 0,Halt,0` ends the program. The low 8 bits of `$255` are the exit status,
+so 255 exits 255 and 256 exits 0.
 checksmix has no operating system to handle an interrupt, so an illegal or
 privileged instruction stops the machine with a diagnostic and exit status 1.
 This document says such an instruction halts.
@@ -610,7 +611,7 @@ replaces `$255`, and a negative result means failure.
 
 | Code | Value | Extra arguments | Result in `$255` |
 | --- | --- | --- | --- |
-| `Halt` | 0 | `$255` = exit code | none; the program ends |
+| `Halt` | 0 | the low 8 bits of `$255` are the exit status | none; the program ends |
 | `Fopen` | 1 | name address, mode | 0, or −1 |
 | `Fclose` | 2 | — | 0, or −1 |
 | `Fread` | 3 | buffer, size | 0 if all `size` bytes were read; `n − size` if the read stopped after `n` bytes; `−1 − size` on an error before the first byte |

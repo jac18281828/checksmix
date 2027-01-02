@@ -52,7 +52,7 @@ fn file_name(path: &Path) -> &str {
     path.file_name().unwrap().to_str().unwrap()
 }
 
-/// The `$255` halt value every example under `examples/` is pinned to.
+/// The exit status every example under `examples/` is pinned to.
 fn expected_halts() -> HashMap<&'static str, u64> {
     HashMap::from([
         ("all_instructions_test.mms", 0),
@@ -132,7 +132,7 @@ fn every_example_halts_with_its_declared_value() {
         assert_eq!(got, want, "{name}: HALT line's exit code");
         assert_eq!(
             out.status.code(),
-            Some((want % 256) as i32),
+            Some(want as i32),
             "{name}: process exit status"
         );
     }

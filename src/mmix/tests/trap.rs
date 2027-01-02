@@ -707,6 +707,26 @@ fn test_halt_routes_diagnostic_and_flush_to_host() {
 }
 
 #[test]
+fn test_halt_records_the_low_8_bits_of_255() {
+    for (value, status) in [(255, 255), (256, 0), (292, 36), (u64::MAX, 255)] {
+        let (host, handle) = CaptureHost::new();
+        let mut mmix = MMix::with_host(host);
+        mmix.set_register(255, value);
+        mmix.write_tetra(0, 0x00000000); // TRAP 0, Halt (0), 0
+        assert!(!mmix.execute_instruction());
+        assert_eq!(mmix.get_exit_code(), status, "$255 = {value}");
+        assert_eq!(
+            handle.diagnostics(),
+            vec![format!(
+                "HALT trap at PC=0x0000000000000000, exit code={status}"
+            )]
+        );
+        assert_eq!(mmix.get_register(255), value);
+        assert_eq!(handle.traps(), vec![(TrapCode::Halt, 0, value, value)]);
+    }
+}
+
+#[test]
 fn test_boxed_host_delegates_every_method() {
     let (mut host, handle) = CaptureHost::with_clock(7_000_000);
     host.queue_input(b"Q");

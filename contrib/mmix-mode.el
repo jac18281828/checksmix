@@ -159,7 +159,8 @@
     ("BinaryWrite" . "Fopen mode 3: grants write and seek")
     ("BinaryReadWrite"
      . "Fopen mode 4: grants read, write and seek, switching between read and write")
-    ("Halt" . "TRAP function 0: Stop execution; TRAP 0,Halt,Handle; $255 = exit code")
+    ("Halt"
+     . "TRAP function 0: Stop execution; TRAP 0,Halt,Handle; the low 8 bits of $255 are the exit status")
     ("Fopen"
      . "TRAP function 1: Open a file; TRAP 0,Fopen,Handle; name address, mode; returns 0, or −1")
     ("Fclose"

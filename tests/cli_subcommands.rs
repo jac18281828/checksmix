@@ -314,7 +314,7 @@ fn run_halt_trap_exits_with_its_own_255_value() {
 #[test]
 fn run_places_a_byte_order_mark_prefixed_source_at_its_loc() {
     // `bom_loc.mms` opens with a UTF-8 byte order mark on its `LOC #124`
-    // line, and exits with the low byte of the address `Main` assembled to.
+    // line, and exits with the low 8 bits of the address `Main` assembled to.
     let status = checksmix()
         .args(["run"])
         .arg(fixture("bom_loc.mms"))
@@ -420,10 +420,10 @@ fn each_binarys_build_of_a_program_with_a_greg_carries_it_in_the_postamble() {
 // examples/all_instructions_test.mms (see its "Intentional coverage
 // exceptions" block): it needs a GREG holding a base address, which that
 // file's harness cannot admit without a register-numbering rework. The
-// fixture halts only through `TRAP 0,Halt,X`, whose exit status is `$255`'s
-// own value rather than the 1 every other halt exits with, so checking it
-// alongside the printed message confirms the run reached the fixture's own
-// Pass or Fail branch rather than some other halt.
+// fixture halts only through `TRAP 0,Halt,X`, whose exit status is the
+// low 8 bits of `$255` rather than the 1 every other halt exits with, so
+// checking it alongside the printed message confirms the run reached the
+// fixture's own Pass or Fail branch rather than some other halt.
 
 #[test]
 fn run_greg_base_address_fixture_passes() {
@@ -685,7 +685,7 @@ fn object_built_from_a_source_with_no_instructions_runs_to_the_source_halt() {
         .arg(fixture("comment_only.mms"))
         .output()
         .unwrap();
-    let halt = "HALT trap at PC=0x0000000000000100, exit code=256";
+    let halt = "HALT trap at PC=0x0000000000000100, exit code=0";
     for out in [&from_object, &from_source] {
         assert_eq!(out.status.code(), Some(0));
         let stderr = String::from_utf8_lossy(&out.stderr);

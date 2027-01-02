@@ -110,11 +110,12 @@ impl MMix {
         result
     }
 
-    /// TRAP 0: Halt - stop execution
-    /// Parameter in $255: exit code (though typically ignored, could use Z parameter)
+    /// TRAP 0: Halt - stop execution. The exit status is the low 8 bits of
+    /// `$255`; `Z` is ignored.
     fn handle_halt(&mut self, _arg: u8) -> bool {
         debug!("TRAP: Halt");
-        let exit_code = self.get_register(255);
+        // `& 0xff` keeps the low 8 bits, the same as `$255` mod 256.
+        let exit_code = self.get_register(255) & 0xff;
         self.exit_code = exit_code;
         // Halt is the machine's last chance to signal the host: the caller
         // exits without running destructors, so buffered output from earlier
