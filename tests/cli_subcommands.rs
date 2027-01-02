@@ -1328,14 +1328,15 @@ fn assert_sources_unchanged(directory: &Path, context: &str) {
 #[test]
 fn an_output_that_is_an_input_is_refused() {
     let directory = program_with_an_include("output_is_input");
-    let mut outputs = vec!["m.mms", "./m.mms", "i.mms"];
     #[cfg(unix)]
-    {
+    let link = {
         std::os::unix::fs::symlink("m.mms", directory.join("link.mms")).unwrap();
-        outputs.push("link.mms");
-    }
+        Some("link.mms")
+    };
+    #[cfg(not(unix))]
+    let link = None;
 
-    for output in outputs {
+    for output in ["m.mms", "./m.mms", "i.mms"].into_iter().chain(link) {
         for (name, mut cmd) in writing_commands() {
             let context = format!("{name} -o {output}");
 
