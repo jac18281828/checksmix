@@ -44,7 +44,8 @@ Units   ADDU    $255,$3,'0'
         TRAP    0,Halt,0
 
 % Count($0 occupied columns, $1 left and $2 right diagonal attacks).
-% Each call adds one column. Filling the board completes one solution.
+% Each call tries every free column of the next row. A full board is one
+% solution.
 Count   CMPU    $3,$0,Mask
         BZ      $3,Full
         GET     $3,rJ
