@@ -218,6 +218,11 @@ jobs:
 
           foreach ($bin in "checksmix", "mmixasm", "mmixdb") {
             $exe = Join-Path $workdir "$stem\$bin.exe"
+            $image = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($exe))
+            if ($image -match "VCRUNTIME140") {
+              Write-Error "$bin.exe names VCRUNTIME140, so it needs the Visual C++ runtime"
+              exit 1
+            }
             $got = & $exe --version
             $want = "$bin $env:VERSION"
             if ($got -ne $want) {
