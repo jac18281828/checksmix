@@ -12,6 +12,7 @@ exclude = [
   "/examples/",
   "/tests/",
   "/.github/",
+  "/.cargo/",
   "/.vscode/",
   "/.devcontainer/",
   "/Dockerfile",
