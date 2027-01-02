@@ -1,0 +1,11 @@
+# Counts of all placements, including rotations and reflections.
+# Source: OEIS A000170, https://oeis.org/A000170
+exit 0
+line queens 1 = 1
+line queens 2 = 0
+line queens 3 = 0
+line queens 4 = 2
+line queens 5 = 10
+line queens 6 = 4
+line queens 7 = 40
+line queens 8 = 92
