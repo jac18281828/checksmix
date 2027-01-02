@@ -158,7 +158,8 @@ fn a_nested_include_resolves_against_the_including_files_directory() {
         )
         .unwrap();
 
-    assert!(written(&source).starts_with("# 1 \"a/sub/c.mms\"\nOCTA 3\n"));
+    let c = Path::new("a").join("sub").join("c.mms");
+    assert!(written(&source).starts_with(&format!("# 1 \"{}\"\nOCTA 3\n", c.display())));
 }
 
 #[test]
@@ -220,9 +221,17 @@ fn a_cycle_through_dot_dot_is_still_a_cycle() {
         .add_source_with_includes("INCLUDE ../p.mms\n", "root.mms", Path::new(""), &reader)
         .unwrap_err();
 
+    let p = Path::new("..").join("p.mms");
+    let q = Path::new("..").join("q.mms");
     assert_eq!(
         err,
-        "../q.mms:1:1: include cycle detected: ../p.mms -> ../q.mms -> ../p.mms"
+        format!(
+            "{}:1:1: include cycle detected: {} -> {} -> {}",
+            q.display(),
+            p.display(),
+            q.display(),
+            p.display(),
+        )
     );
 }
 
